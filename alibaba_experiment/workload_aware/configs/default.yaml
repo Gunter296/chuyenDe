@@ -1,5 +1,6 @@
 # Hằng số từ spec. Mọi hằng số trong code lấy từ đây qua wa.config.
 bin_s: 300
+ffill_max_bins: 2  # spec §4.1: machine_usage thiếu <= 2 bin liên tiếp thì forward-fill
 n_bins: 2304
 trace_end_s: 691200
 split_pct: {fit_end: 70, val_end: 75, cal_end: 80}

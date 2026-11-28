@@ -257,7 +257,7 @@ workload_aware/
     - Lưu `mu[H, 2]`, `sigma[H, 2]`.
   - `subcluster_pool(mask: np.ndarray[M, K], k_from: int, k_to: int) -> np.ndarray[bool]`: True cho machine có mask = 1 trên toàn bộ `[k_from, k_to)`.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
   - `test_bin_mean`: mẫu tại t = 0, 20, 299 vào bin 0; t = 300 vào bin 1; giá trị bin là trung bình.
   - `test_ffill_two_bins`: thiếu 2 bin thì được forward-fill, mask = 1.
   - `test_long_gap_masked`: thiếu 3 bin thì cả 3 bin có giá trị 0 và mask = 0.
@@ -268,14 +268,14 @@ workload_aware/
   - `test_scaler_constant_feature`
   - `test_delta_scaler_roundtrip`
   - `test_subcluster_pool`
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3: Implement.** `scripts/01_build_cache.py` làm theo thứ tự:
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3: Implement.** `scripts/01_build_cache.py` làm theo thứ tự:
   1. Pass 1: tính coverage.
   2. Chọn 200 machine (seed 0), giới hạn trong các machine có container usage.
   3. Pass 2: bin dữ liệu, ghi parquet và `machines.json`.
   4. Log thời gian và RAM.
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): machine selection, binning, scalers`.
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): machine selection, binning, scalers`.
 
 ### Task 3: Workload, survival, các bảng fit
 
