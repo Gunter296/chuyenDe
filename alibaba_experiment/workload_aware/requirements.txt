@@ -1,0 +1,14 @@
+torch>=2.3
+torch_geometric>=2.5
+numba>=0.59
+numpy
+pandas>=2.0
+pyarrow
+scipy
+statsmodels
+matplotlib
+jinja2
+pyyaml
+psutil
+pytest
+ruff

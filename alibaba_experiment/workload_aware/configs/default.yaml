@@ -1,0 +1,45 @@
+# Hằng số từ spec. Mọi hằng số trong code lấy từ đây qua wa.config.
+bin_s: 300
+n_bins: 2304
+trace_end_s: 691200
+split_pct: {fit_end: 70, val_end: 75, cal_end: 80}
+T: 12
+horizons: [1, 3, 6]
+hidden: 64
+gnn_layers: 2
+train: {lr: 1.0e-3, max_epochs: 100, patience: 10, grad_clip: 1.0, block_bins: 64}
+n_machines: 200
+machine_seed: 0
+min_coverage: 0.95
+cpu_cores: 96
+theta_cpu: 80
+theta_mem: 95
+theta_metric: [80, 90]
+moms:
+  n_residual: 256
+  tau_or: [0.3, 0.5, 0.7]
+  weight_step: 0.25
+  queue_max_bins: 3
+  min_type_count: 100
+  eps: 1.0e-8
+sim:
+  N_default: 40
+  N_robust: [20, 80]
+  theta_robust: [70, 90]
+  kappa: [0.5, 1, 2]
+  warmup_bins: 3
+  max_workers: 5
+seeds:
+  forecast_main: [0, 1, 2, 3, 4]
+  forecast_ablation: [0, 1, 2]
+  sched_main: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  sched_robust: [0, 1, 2]
+  tune: [0, 1]
+stats: {n_boot: 10000, block_len: 12, block_sens: [6, 36]}
+io: {chunksize: 2000000}
+# Ngân sách (spec 12.1). B = mặc định; A = chỉ tune MOMS cho GNN+GRU.
+budget:
+  B: {tune_sources: all, tune_seeds: [0, 1], weight_step: 0.25}
+  A: {tune_sources: [gnn_gru], shared_weights_for_others: true}
+  # Placeholder tối thiểu cho smoke run (spec 12.3); chốt cuối ở Task 14.
+  smoke: {n_machines: 10, N: 5, days: 1, seeds: [0], max_epochs: 2}
