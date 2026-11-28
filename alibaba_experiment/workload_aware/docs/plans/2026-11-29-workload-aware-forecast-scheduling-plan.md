@@ -224,15 +224,15 @@ workload_aware/
     - Lọc `machine_id ∈ machines` ngay trong từng chunk.
     - Thiếu file thì raise `FileNotFoundError` có tên file.
 
-- [ ] **Step 1: Viết test** (CSV nhỏ ghi vào `tmp_path`)
+- [x] **Step 1: Viết test** (CSV nhỏ ghi vào `tmp_path`)
   - `test_headerless_names`: dòng `c_1,m_2556,0,app_5052,started,400,400,1.56` cho ra `cpu_request == 400` và `app_du == "app_5052"`.
   - `test_machine_filter`
   - `test_chunk_concat_equals_full`: kết quả với `chunksize=2` khớp với đọc một lần.
   - `test_missing_file_raises`
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3:** Implement bằng `pd.read_csv(..., chunksize=, header=0 | None, names=)`.
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): chunked CSV loaders`.
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3:** Implement bằng `pd.read_csv(..., chunksize=, header=0 | None, names=)`.
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): chunked CSV loaders`.
 
 ### Task 2: Chọn machine, chuỗi theo bin, scaler
 
