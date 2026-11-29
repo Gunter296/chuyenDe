@@ -1,9 +1,10 @@
 """Dựng cache machine/container/instance và các bảng fit (Spec §3.1, §4.1, §4.2, §5.2, §5.3).
 
-Chạy: `python scripts/01_build_cache.py [--instances-only]`.
+Chạy: `python scripts/01_build_cache.py [--budget B|A|smoke] [--instances-only]`.
 Pass 1: coverage -> chọn machine; pass 2: gộp bin trên chỉ các machine đã chọn.
 Phần instance: join batch_instance–batch_task, InstAgg, survival, ρ, Γ, q_cpu.
-`--instances-only` bỏ qua pass 1–2 và đọc `machines.json` đã có.
+`--instances-only` bỏ qua pass 1–2 và đọc `machines.json` đã có. Budget `smoke` ghi vào
+`cache/smoke/` (10 machine, full trace 8 ngày; Spec §12.3).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from wa.config import load_config, split_bounds  # noqa: E402
+from wa.config import apply_budget_scope, load_config, split_bounds, stage_dir  # noqa: E402
 from wa.data.loaders import iter_csv  # noqa: E402
 from wa.data.preprocess import (  # noqa: E402
     bin_container_usage,
@@ -41,7 +42,7 @@ from wa.data.stats_fit import (  # noqa: E402
 )
 from wa.data.survival import KaplanMeier, fit_survival_inputs  # noqa: E402
 from wa.data.workload import build_instagg, join_tasks  # noqa: E402
-from wa.runner import setup_logging  # noqa: E402
+from wa.runner import mark_stage_done, setup_logging  # noqa: E402
 
 logger = logging.getLogger("build_cache")
 _GB = 1024**3  # byte -> GB
@@ -118,11 +119,17 @@ def build_instance_cache(cfg: dict, machines: list[str], t0: float) -> None:
     # Mọi bảng fit (và median điền plan rỗng) chỉ dùng thông tin trước ranh giới fit (§3.2).
     fit_end_s = split_bounds(n_bins)["fit"][1] * bin_s
 
-    inst = pd.concat(
-        list(iter_csv("batch_instance", data_dir, usecols=INST_COLS, chunksize=chunk)),
-        ignore_index=True,
-    )
+    parts = iter_csv("batch_instance", data_dir, usecols=INST_COLS, chunksize=chunk)
+    inst = pd.concat(list(parts), ignore_index=True)
     logger.info("batch_instance: %d dòng, %d job", len(inst), inst["job_name"].nunique())
+    if not (inst["start_time"] < fit_end_s).any():
+        # Cửa sổ dữ liệu quá ngắn (trace thật: batch_instance chỉ bắt đầu từ giây 85.997) nên
+        # không có instance nào trước fit_end và Kaplan-Meier không fit được.
+        raise ValueError(
+            f"Không có instance nào bắt đầu trước fit_end_s = {fit_end_s} s trong cửa sổ dữ liệu "
+            f"({cfg['n_bins']} bin); trên trace thật batch_instance bắt đầu từ giây 85.997 "
+            "nên cần dùng toàn bộ trace (xem README mục 5)."
+        )
     _stage("Đọc batch_instance", t0)
 
     # batch_task có 4,2 triệu job: chỉ giữ job có instance để join không tốn RAM.
@@ -179,9 +186,11 @@ def main() -> None:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--budget", default="B", choices=["B", "A", "smoke"])
     ap.add_argument("--instances-only", action="store_true", help="dùng machines.json đã có")
     args = ap.parse_args()
     cfg = load_config()
+    apply_budget_scope(cfg, args.budget)
     cache: Path = cfg["cache_dir"]
     cache.mkdir(parents=True, exist_ok=True)
     setup_logging(cache / "build_cache.log")
@@ -195,6 +204,7 @@ def main() -> None:
     else:
         machines = build_machine_cache(cfg, t0)
     build_instance_cache(cfg, machines, t0)
+    mark_stage_done(stage_dir(cfg, "01"))
 
 
 if __name__ == "__main__":

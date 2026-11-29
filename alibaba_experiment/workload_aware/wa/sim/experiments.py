@@ -16,6 +16,7 @@ import gc
 import json
 import logging
 import os
+import tempfile
 import time
 import traceback
 from dataclasses import asdict, dataclass
@@ -58,7 +59,7 @@ class RunSpec:
     """Một run simulator (Spec §12.1).
 
     Attributes:
-        exp: `tune`, `main`, `robust`, `noise`, `ablation` hoặc `scal`.
+        exp: `tune`, `main`, `robust`, `noise`, `ablation`, `scal` hoặc `bench` (benchmark).
         policy: `random, ff, bf, ll, moms, full_oracle` hoặc một biến thể trong `ABLATIONS`.
         source: Nguồn B̂ (một trong `SOURCES`); None với baseline không dùng dự báo.
         w: (w1, w2, w3) của MOMS; None với policy khác.
@@ -151,11 +152,12 @@ def tune_matrix(budget: str, cfg: dict[str, Any]) -> list[RunSpec]:
         seeds = [int(s) for s in cfg["seeds"]["tune"]]
     grid = simplex_grid(float(bud.get("weight_step", cfg["moms"]["weight_step"])))
     n, theta = _n_default(budget, cfg), float(cfg["theta_cpu"])
+    taus = bud.get("tau_or", cfg["moms"]["tau_or"])  # smoke chỉ dùng 1 τ (Spec §12.3)
     out = [
         RunSpec("tune", "moms", src, w, float(tau), "joint", n, theta, None, s, "cal")
         for src in sources
         for w in grid
-        for tau in cfg["moms"]["tau_or"]
+        for tau in taus
         for s in seeds
     ]
     out += [
@@ -479,7 +481,12 @@ def _execute(
     n_bins = int(cfg["n_bins"])
     bounds = split_bounds(n_bins)[spec.split]
     warm = int(cfg["sim"]["warmup_bins"])
-    measure = (bounds[0], bounds[0] + 1) if spec.exp == "scal" else bounds
+    if spec.exp == "scal":
+        measure = (bounds[0], bounds[0] + 1)
+    elif spec.exp == "bench":  # benchmark (Spec §12.3): đo `benchmark.sim_bins` bin đầu của split
+        measure = (bounds[0], bounds[0] + int(cfg["benchmark"]["sim_bins"]))
+    else:
+        measure = bounds
     k_range = (max(measure[0] - warm, 0), measure[1])
     idx = np.sort(subcluster(spec.seed, np.arange(env.y_raw.shape[0]), spec.N))
     # Baseline không đọc B̂; provider Perfect-B chỉ cung cấp horizons/n_bins cho simulator.
@@ -666,3 +673,33 @@ def write_tune_outputs(
     agg["pareto"] = flags
     agg.to_csv(out / "pareto.csv", index=False)
     return out
+
+
+def benchmark_sim_run(cfg: dict[str, Any], n: int) -> float:
+    """Đo thời gian (giây) của 1 run simulator MOMS (Perfect-B) trên `benchmark.sim_bins` bin test.
+
+    Dùng cho benchmark (Spec §12.3): ghi vào thư mục tạm, không tạo `DONE` trong `results/`.
+    Thời gian nạp cache và stream không tính; khởi động warm-up (`sim.warmup_bins` bin) có tính.
+
+    Args:
+        cfg: Cấu hình đầy đủ (đã scope theo budget), cache đã có.
+        n: Số máy N của sub-cluster (không vượt số machine trong cache).
+
+    Returns:
+        Số giây của một run.
+
+    Raises:
+        FileNotFoundError: Thiếu cache (chạy script 01, 02 trước).
+    """
+    taus = cfg["moms"]["tau_or"]
+    equal = 1.0 / 3.0  # trọng số đều: chi phí không phụ thuộc w, chỉ cần một điểm cố định
+    spec = RunSpec(
+        "bench", "moms", PERFECT_B, (equal, equal, equal), float(taus[len(taus) // 2]),
+        "joint", int(n), float(cfg["theta_cpu"]), None, 0, "test",
+    )  # fmt: skip
+    env = load_env(cfg)
+    stream = _stream_for(cfg, "test")
+    with tempfile.TemporaryDirectory() as tmp:
+        t0 = time.time()
+        _execute(spec, cfg, Path(tmp), env, stream)
+        return time.time() - t0

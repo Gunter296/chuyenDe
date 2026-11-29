@@ -745,15 +745,15 @@ workload_aware/
     - Lệnh chạy, thời gian dự kiến, cách dừng và chạy tiếp.
     - Cấu trúc thư mục và ý nghĩa các file kết quả.
 
-- [ ] **Step 1: Viết test.** `test_smoke_end_to_end`: tạo dữ liệu tổng hợp trong `tmp_path/data`, chạy `run_all --budget smoke` bằng subprocess. Assert:
+- [x] **Step 1: Viết test.** `test_smoke_end_to_end`: tạo dữ liệu tổng hợp trong `tmp_path/data`, chạy `run_all --budget smoke` bằng subprocess. Assert:
   - Có `results/report/report.html`.
   - Mọi stage có `DONE`.
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Chạy `pytest -q` và `ruff check . && ruff format --check .`. Kỳ vọng mọi test PASS, lint sạch.
-- [ ] **Step 5:** Chạy smoke trên **dữ liệu thật**: `python scripts/run_all.py --budget smoke`. Kỳ vọng có `report.html` và log không có ERROR. Ghi thời gian chạy vào README.
-- [ ] **Step 6:** Chạy `python scripts/00_env_benchmark.py --budget B`, ghi ước lượng thời gian vào README.
-- [ ] **Step 7:** `engineering:code-review`, rồi commit `feat(wa): run_all, benchmark, smoke run, README`.
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Chạy `pytest -q` và `ruff check . && ruff format --check .`. Kỳ vọng mọi test PASS, lint sạch.
+- [x] **Step 5:** Chạy smoke trên **dữ liệu thật**: `python scripts/run_all.py --budget smoke`. Kỳ vọng có `report.html` và log không có ERROR. Ghi thời gian chạy vào README.
+- [x] **Step 6:** Chạy `python scripts/00_env_benchmark.py --budget B`, ghi ước lượng thời gian vào README.
+- [x] **Step 7:** `engineering:code-review`, rồi commit `feat(wa): run_all, benchmark, smoke run, README`.
 
 ### Task 15: Review toàn nhánh và bàn giao
 

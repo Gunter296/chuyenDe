@@ -1,0 +1,169 @@
+"""Chạy tuần tự các stage 00 -> 06 của pipeline (Spec §12.3).
+
+Chạy: `python scripts/run_all.py --budget {B,A,smoke} [--from STAGE] [--only STAGE]`.
+Mỗi stage là một script chạy bằng subprocess (Windows spawn an toàn). Stage xong thì ghi `DONE`
+vào `stages/NN/` (stage 01-02: trong cache; còn lại: trong results), nên dừng hay tắt máy rồi chạy
+lại sẽ bỏ qua các stage đã xong; các stage 03-05 còn tự resume theo từng run. Tiến độ và ETA ghi
+vào `results/progress.log` (đã scope theo budget). Stage 00 cần cache để benchmark: nếu lần đầu chưa
+có cache thì nó chỉ kiểm tra môi trường, và được chạy lại ngay sau stage 02 để có ETA cho 03-05.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from wa.config import WA_ROOT, apply_budget_scope, load_config, stage_dir  # noqa: E402
+from wa.runner import mark_stage_done, setup_logging, stage_marker  # noqa: E402
+
+logger = logging.getLogger("run_all")
+SCRIPTS = WA_ROOT / "scripts"
+STAGES: dict[str, str] = {
+    "00": "00_env_benchmark.py",
+    "01": "01_build_cache.py",
+    "02": "02_precompute_snapshots.py",
+    "03": "03_forecast.py",
+    "04": "04_tune_moms.py",
+    "05": "05_run_sched.py",
+    "06": "06_report.py",
+}
+
+
+def parse_stage(text: str) -> str:
+    """Chuẩn hoá mã stage (`3`, `03` đều hợp lệ).
+
+    Raises:
+        argparse.ArgumentTypeError: Mã không thuộc `00`..`06`.
+    """
+    st = text.strip().zfill(2)
+    if st not in STAGES:
+        raise argparse.ArgumentTypeError(f"Stage không hợp lệ: {text!r}; chọn từ {sorted(STAGES)}")
+    return st
+
+
+def select_stages(first: str | None, only: str | None) -> list[str]:
+    """Danh sách stage cần chạy theo `--from` / `--only`.
+
+    Args:
+        first: Stage bắt đầu (chạy từ đây đến hết); None là từ đầu.
+        only: Chỉ chạy đúng stage này; không dùng chung với `first`.
+
+    Returns:
+        Danh sách mã stage theo thứ tự.
+
+    Raises:
+        ValueError: Dùng cả `--from` và `--only`.
+    """
+    ids = list(STAGES)
+    if only is not None:
+        if first is not None:
+            raise ValueError("Không dùng chung --from và --only")
+        return [only]
+    return ids[ids.index(first) :] if first is not None else ids
+
+
+def stage_cmd(stage: str, budget: str) -> list[str]:
+    """Lệnh chạy một stage."""
+    return [sys.executable, str(SCRIPTS / STAGES[stage]), "--budget", budget]
+
+
+def _estimate(cfg: dict) -> dict | None:
+    """`estimate.stage_s` từ `benchmark.json` của budget, hoặc None nếu chưa có benchmark."""
+    path = Path(cfg["results_dir"]) / "benchmark.json"
+    if not path.is_file():
+        return None
+    est = json.loads(path.read_text(encoding="utf-8")).get("estimate")
+    return est["stage_s"] if est else None
+
+
+def _eta_text(cfg: dict, remaining: list[str]) -> str:
+    """ETA (giây) còn lại cho các stage `remaining` theo benchmark; `n/a` nếu không biết."""
+    stage_s = _estimate(cfg)
+    known = [stage_s[s] for s in remaining if stage_s and s in stage_s]
+    if not stage_s or not known:
+        return "n/a (chưa có benchmark)"
+    return f"~{sum(known):.0f} s theo benchmark (chưa gồm stage 01-02)"
+
+
+def _benchmarked(cfg: dict) -> bool:
+    """True nếu `benchmark.json` đã có kết quả đo thật (không chỉ báo cáo môi trường)."""
+    path = Path(cfg["results_dir"]) / "benchmark.json"
+    return path.is_file() and json.loads(path.read_text(encoding="utf-8")).get("bench") is not None
+
+
+def _note(cfg: dict, msg: str) -> None:
+    """Ghi một dòng vào `progress.log` và log chuẩn."""
+    logger.info(msg)
+    path = Path(cfg["results_dir"]) / "progress.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [run_all] {msg}\n")
+
+
+def run_stage(stage: str, budget: str, cfg: dict, plan: list[str], force: bool) -> None:
+    """Chạy một stage (trừ khi đã có `DONE`) và ghi tiến độ.
+
+    Args:
+        stage: Mã stage.
+        budget: `B`, `A` hoặc `smoke`.
+        cfg: Cấu hình đã scope theo budget.
+        plan: Các stage còn lại (kể cả stage này) để tính ETA.
+        force: True thì xoá `DONE` cũ và chạy lại (dùng cho `--only`).
+
+    Raises:
+        RuntimeError: Script stage thoát với mã khác 0 (kèm mã và tên stage).
+    """
+    marker = stage_marker(stage_dir(cfg, stage))
+    if force and marker.exists():
+        marker.unlink()
+    if marker.exists() and (stage != "00" or _benchmarked(cfg)):
+        _note(cfg, f"Stage {stage}: bỏ qua (DONE)")
+        return
+    _note(cfg, f"Stage {stage} bắt đầu; ETA các stage còn lại {_eta_text(cfg, plan)}")
+    t0 = time.time()
+    # Ép UTF-8 cho subprocess: console Windows mặc định cp1252, không in được tiếng Việt.
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    code = subprocess.run(stage_cmd(stage, budget), env=env, cwd=WA_ROOT, check=False).returncode
+    if code != 0:
+        _note(cfg, f"ERROR stage {stage} thất bại (mã thoát {code}) sau {time.time() - t0:.0f} s")
+        raise RuntimeError(f"Stage {stage} ({STAGES[stage]}) thoát với mã {code}")
+    # Stage 00 không benchmark được khi chưa có cache: chưa đánh dấu DONE để chạy lại sau stage 02.
+    if stage != "00" or _benchmarked(cfg):
+        mark_stage_done(stage_dir(cfg, stage))
+    _note(cfg, f"Stage {stage} xong sau {time.time() - t0:.0f} s")
+
+
+def main() -> None:
+    """Chạy các stage đã chọn; dừng ở stage đầu tiên lỗi."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--budget", default="B", choices=["B", "A", "smoke"])
+    ap.add_argument("--from", dest="first", type=parse_stage, help="chạy từ stage này đến hết")
+    ap.add_argument("--only", type=parse_stage, help="chỉ chạy đúng stage này")
+    args = ap.parse_args()
+    cfg = load_config()
+    apply_budget_scope(cfg, args.budget)
+    setup_logging(Path(cfg["results_dir"]) / "run_all.log")
+    plan = select_stages(args.first, args.only)
+    t0 = time.time()
+    _note(cfg, f"Budget {args.budget}: chạy stage {', '.join(plan)}")
+    for i, stage in enumerate(plan):
+        run_stage(stage, args.budget, cfg, plan[i:], force=args.only is not None)
+        if stage == "02" and args.only is None and not _benchmarked(cfg):
+            # Có cache rồi: chạy lại stage 00 để benchmark (lần trước chưa đo được vì thiếu cache).
+            run_stage("00", args.budget, cfg, plan[i + 1 :], force=True)
+    _note(cfg, f"Xong toàn bộ sau {time.time() - t0:.0f} s")
+
+
+if __name__ == "__main__":
+    main()

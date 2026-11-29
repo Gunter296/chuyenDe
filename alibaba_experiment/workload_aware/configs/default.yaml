@@ -13,7 +13,7 @@ train: {lr: 1.0e-3, max_epochs: 100, patience: 10, grad_clip: 1.0, block_bins: 6
 forecast: {latency_reps: 100, latency_warmup: 3, eval_chunk: 8192}
 n_machines: 200
 machine_seed: 0
-min_coverage: 0.95
+min_coverage: 0.90  # quyết định người dùng 2026-11-29: 0,95 không khả thi trên dữ liệu thật
 cpu_cores: 96
 n_task_types: 12  # spec §4.2: task_type nhận giá trị 1..12 (one-hot)
 theta_cpu: 80
@@ -47,5 +47,15 @@ io: {chunksize: 2000000}
 budget:
   B: {tune_sources: all, tune_seeds: [0, 1], weight_step: 0.25}
   A: {tune_sources: [gnn_gru], shared_weights_for_others: true}
-  # Placeholder tối thiểu cho smoke run (spec 12.3); chốt cuối ở Task 14.
-  smoke: {n_machines: 10, N: 5, days: 1, seeds: [0], max_epochs: 2}
+  # Smoke run (spec 12.3): 10 machine, full trace 8 ngày (2304 bin), 1 seed, 2 epoch, split 70/5/5/20 như B.
+  # quyết định người dùng 2026-11-29: smoke dùng full trace vì ngày 1 gần như không có instance.
+  # N, N_robust phải <= n_machines. Grid 3 tổ hợp = simplex_grid(weight_step 1.0) với 1 tau.
+  # Scalability dùng N in {N_robust[0], N, N_robust[1], n_machines} = {3, 5, 8, 10}.
+  smoke:
+    {n_machines: 10, N: 5, N_robust: [3, 8], days: 8, seeds: [0], max_epochs: 2,
+     tune_sources: all, tune_seeds: [0], weight_step: 1.0, tau_or: [0.5]}
+# Benchmark và kiểm tra môi trường (Spec §12.3). gnn_epoch_fraction: tỉ lệ max_epochs thực chạy
+# trước khi early stopping (giả định cho ước lượng "thường gặp"; ước lượng "xấu nhất" dùng 1.0);
+# non_gnn_cost_ratio: chi phí 1 epoch của GRU/RNN so với GNN+GRU (giả định, rẻ hơn nhiều).
+benchmark: {min_free_ram_gb: 8, min_nvidia_driver: 522, max_hours: 15, sim_bins: 10,
+            gnn_epoch_fraction: 0.5, non_gnn_cost_ratio: 0.1}

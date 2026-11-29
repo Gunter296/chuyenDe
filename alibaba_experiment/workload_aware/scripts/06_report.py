@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from wa.config import WA_ROOT, load_config, scope_results_to_budget  # noqa: E402
+from wa.config import WA_ROOT, apply_budget_scope, load_config  # noqa: E402
 from wa.report.build_html import build_report  # noqa: E402
 from wa.runner import setup_logging  # noqa: E402
 
@@ -31,10 +31,10 @@ def main() -> None:
     ap.add_argument("--budget", default="B", choices=["B", "A", "smoke"])
     args = ap.parse_args()
     cfg = load_config()
-    scope_results_to_budget(cfg, args.budget)
+    apply_budget_scope(cfg, args.budget)
     res = Path(cfg["results_dir"])
     setup_logging(res / "report" / "report.log")
-    path = build_report(res, BASELINE, res / "report")
+    path = build_report(res, BASELINE, res / "report", cache_dir=cfg["cache_dir"])
     logger.info("Xong stage 06: %s", path)
 
 

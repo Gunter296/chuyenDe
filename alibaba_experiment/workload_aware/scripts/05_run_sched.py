@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from wa.config import load_config, scope_results_to_budget  # noqa: E402
+from wa.config import apply_budget_scope, load_config  # noqa: E402
 from wa.runner import setup_logging  # noqa: E402
 from wa.sim.experiments import run_specs, sched_matrix  # noqa: E402
 
@@ -32,7 +32,7 @@ def main() -> None:
     ap.add_argument("--budget", default="B", choices=["B", "A", "smoke"])
     args = ap.parse_args()
     cfg = load_config()
-    scope_results_to_budget(cfg, args.budget)
+    apply_budget_scope(cfg, args.budget)
     setup_logging(cfg["results_dir"] / "sched" / "sched.log")
     sel_path = cfg["results_dir"] / "tune" / "selected.json"
     if not sel_path.is_file():

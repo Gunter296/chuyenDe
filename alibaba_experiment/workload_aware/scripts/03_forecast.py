@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from wa.config import load_config, scope_results_to_budget  # noqa: E402
+from wa.config import apply_budget_scope, load_config  # noqa: E402
 from wa.eval.forecast_summary import build_latency, build_summary  # noqa: E402
 from wa.runner import setup_logging  # noqa: E402
 from wa.train.predict import MODEL_REGISTRY, seeds_for, train_and_predict  # noqa: E402
@@ -30,7 +30,8 @@ def apply_budget(cfg: dict, budget: str) -> None:
 
     Budget B và A dùng nguyên seed forecasting trong `seeds` (budget A chỉ khác ở stage tune
     MOMS). Budget `smoke` (Spec §12.3): seed và `max_epochs` lấy từ `budget.smoke`. Budget khác B/A
-    ghi vào `results/{budget}/` (`scope_results_to_budget`) để không trộn với run thật.
+    ghi vào `results/{budget}/` và `cache/{budget}/` (`apply_budget_scope`; smoke còn thu nhỏ
+    số machine và số bin) để không trộn với run thật.
 
     Args:
         cfg: Cấu hình sửa được (từ `load_config`).
@@ -39,9 +40,7 @@ def apply_budget(cfg: dict, budget: str) -> None:
     Raises:
         ValueError: Budget không có trong cấu hình.
     """
-    if budget not in cfg["budget"]:
-        raise ValueError(f"Budget không hợp lệ: {budget!r}; chọn từ {sorted(cfg['budget'])}")
-    scope_results_to_budget(cfg, budget)
+    apply_budget_scope(cfg, budget)  # raise ValueError nếu budget lạ; scope results + cache
     if budget == "smoke":
         sm = cfg["budget"]["smoke"]
         for key in ("forecast_main", "forecast_ablation"):

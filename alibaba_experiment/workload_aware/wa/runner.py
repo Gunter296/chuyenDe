@@ -51,3 +51,19 @@ def run_once(run_dir: Path, fn: Callable[[Path], None]) -> bool:
     fn(run_dir)
     (run_dir / DONE_NAME).write_text("ok", encoding="utf-8")
     return True
+
+
+def stage_marker(stage_dir: Path) -> Path:
+    """Đường dẫn file `DONE` của một stage (Spec §12.3)."""
+    return Path(stage_dir) / DONE_NAME
+
+
+def mark_stage_done(stage_dir: Path) -> None:
+    """Ghi file `DONE` của stage (tạo thư mục nếu chưa có), để `run_all` bỏ qua khi chạy lại.
+
+    Args:
+        stage_dir: Thư mục marker của stage, ví dụ `cache/stages/01`.
+    """
+    stage_dir = Path(stage_dir)
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    stage_marker(stage_dir).write_text("ok", encoding="utf-8")

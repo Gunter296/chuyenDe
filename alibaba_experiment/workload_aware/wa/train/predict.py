@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -740,3 +741,33 @@ def measure_latency(name: str, seed: int, cfg: dict[str, Any]) -> dict[str, floa
         "n_reps": float(n_reps),
         "n_machines": float(1 if spec.kind == "rnn_mean200" else len(ctx.store.machines)),
     }
+
+
+def benchmark_gnn_epoch(cfg: dict[str, Any]) -> dict[str, float]:
+    """Đo thời gian 1 epoch GNN+GRU (train toàn đoạn fit + 1 lượt val), không ghi kết quả thật.
+
+    Dùng cho benchmark (Spec §12.3): chạy `_train_blocks` với `max_epochs = 1` vào thư mục tạm,
+    nên không tạo `DONE` hay file trong `results/`.
+
+    Args:
+        cfg: Cấu hình đầy đủ (như `train_and_predict`), cache và snapshot `full` đã có.
+
+    Returns:
+        dict `epoch_s` (giây), `n_blocks` (số block train mỗi epoch).
+
+    Raises:
+        FileNotFoundError: Thiếu cache hoặc snapshot (chạy script 01, 02 trước).
+    """
+    spec = _spec("gnn_gru")
+    ctx = ForecastContext(cfg)
+    ctx.cfg = {**cfg, "train": {**cfg["train"], "max_epochs": 1}}
+    model = _build_model(spec, ctx, 0)
+    assert model is not None
+    n_blocks = len(_block_dataset(spec, ctx, "fit"))
+    with tempfile.TemporaryDirectory() as tmp:
+        t0 = time.time()
+        _train_blocks(spec, ctx, model, 0, Path(tmp))
+        if ctx.device.type == "cuda":
+            torch.cuda.synchronize()
+        elapsed = time.time() - t0
+    return {"epoch_s": elapsed, "n_blocks": float(n_blocks)}

@@ -345,6 +345,9 @@ def test_smoke_budget_does_not_share_results(env: dict, tmp_path: Path) -> None:
     smoke = {**base, "seeds": dict(base["seeds"]), "train": dict(base["train"])}
     mod.apply_budget(smoke, "smoke")
     assert smoke["results_dir"] == tmp_path / "smoke"
+    assert smoke["cache_dir"] == base["cache_dir"] / "smoke"  # smoke có cache riêng (Task 14)
+    # Fixture dùng chung cache nhỏ của `env`: trả cache_dir/n_bins về giá trị fixture để train.
+    smoke["cache_dir"], smoke["n_bins"] = base["cache_dir"], base["n_bins"]
     full = dict(base)
     mod.apply_budget(full, "B")
     assert full["results_dir"] == tmp_path
