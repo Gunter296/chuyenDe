@@ -70,6 +70,25 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
     return copy.deepcopy(get_config(path))
 
 
+def scope_results_to_budget(cfg: dict[str, Any], budget: str) -> Path:
+    """Đưa `cfg["results_dir"]` vào thư mục riêng của budget (tại chỗ, tránh trộn kết quả).
+
+    Budget `B` (mặc định của plan) giữ nguyên `results/`. Budget `A` cũng giữ nguyên vì stage
+    forecasting không đổi (A chỉ khác ở tune MOMS, Spec §12.1). Mọi budget khác (ví dụ `smoke`)
+    ghi vào `results/{budget}/`, nên `DONE` của smoke không làm run thật bị bỏ qua.
+
+    Args:
+        cfg: Cấu hình sửa được (từ `load_config`); khoá `results_dir` được cập nhật.
+        budget: Tên budget (`B`, `A`, `smoke`).
+
+    Returns:
+        `results_dir` mới (Path tuyệt đối).
+    """
+    if budget not in ("A", "B"):
+        cfg["results_dir"] = Path(cfg["results_dir"]) / budget
+    return Path(cfg["results_dir"])
+
+
 def split_bounds(n_bins: int = 2304) -> dict[str, tuple[int, int]]:
     """Tính khoảng bin half-open của fit/val/cal/test (Spec §4).
 

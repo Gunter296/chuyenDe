@@ -509,15 +509,15 @@ workload_aware/
        - `tests.csv`: 2 family ở §4.7; mỗi dòng gồm Wilcoxon p, HL-CI, DM p, Holm p và kết luận.
        - `latency.csv`
 
-- [ ] **Step 1: Viết test** (fixture nhỏ, train 2 epoch)
+- [x] **Step 1: Viết test** (fixture nhỏ, train 2 epoch)
   - `test_predictions_shape_and_scale`: `y_hat` có shape `[K, M, 3, 2]`, giá trị ∈ [0, 100].
   - `test_origin_semantics_naive`: `y_hat[i, m, j] == y_raw[m, origins[i]]`.
   - `test_residual_vectors_only_cal`
   - `test_resume_skips_done`: chạy 2 lần thì mtime của `model.pt` không đổi.
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): forecasting stage with registry and summaries`.
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): forecasting stage with registry and summaries`.
 
 ### Task 9: Mục tiêu MOMS và forecast provider
 
