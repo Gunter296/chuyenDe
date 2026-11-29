@@ -632,16 +632,16 @@ workload_aware/
   - `or_calibration(res: SimResult, horizon_bins: int = 6) -> pd.DataFrame`: chia OR thành các khoảng rộng 0,1; mỗi khoảng so OR trung bình với tỉ lệ máy được chọn bị overload trong k..k+5.
   - `compare_policies(sa: dict, sb: dict, block: int, n_boot: int, seed: int, sens_blocks: list[int]) -> dict`
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
   - `test_overload_known`: 2 máy × 3 bin, đúng 1 ô > 80 → 1/6.
   - `test_sla_time_fraction`: instance chạy 300 s, trong đó 150 s ở bin overload → 0,5.
   - `test_rejection_separate`: instance bị reject không vào mẫu số của `sla_time`.
   - `test_util_clip`: U = 120 được tính là 100.
   - `test_calibration_bins`
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): scheduling metrics and OR calibration`.
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): scheduling metrics and OR calibration`.
 
 ### Task 12: Stage 04 (tune) và stage 05 (thí nghiệm scheduling)
 

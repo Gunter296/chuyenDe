@@ -306,3 +306,57 @@ def ratio_cbb(
         logger.warning("ratio_cbb: loại %d/%d lần resample có mẫu số bằng 0", (~ok).sum(), n_boot)
     lo, hi = np.percentile(s_num[ok] / s_den[ok], _CI_PCT)
     return float(lo), float(hi)
+
+
+def paired_ratio_cbb(
+    num_a: np.ndarray,
+    den_a: np.ndarray,
+    num_b: np.ndarray,
+    den_b: np.ndarray,
+    block: int | None = None,
+    n_boot: int | None = None,
+    seed: int = 0,
+) -> tuple[float, float]:
+    """CI 95% của chênh lệch hai tỉ số `Σnum_a/Σden_a − Σnum_b/Σden_b` bằng CBB (Spec §6.4).
+
+    Dùng để so sánh hai scheduler trên metric theo instance (SLA, Rejection) đã gán vào bin
+    đến. Mỗi lần bootstrap dùng **cùng các block** cho A và B (ghép cặp, giữ tương quan theo
+    thời gian giữa hai scheduler), rồi lấy hiệu hai tỉ số. Lần resample có tổng mẫu số bằng 0
+    ở A hoặc B bị loại (có cảnh báo).
+
+    Args:
+        num_a: Tử số theo bin của A, shape `(n,)`.
+        den_a: Mẫu số theo bin của A, shape `(n,)`.
+        num_b: Tử số theo bin của B, shape `(n,)`.
+        den_b: Mẫu số theo bin của B, shape `(n,)`.
+        block: Độ dài block (bin); mặc định `stats.block_len`.
+        n_boot: Số lần bootstrap; mặc định `stats.n_boot`.
+        seed: Seed của `numpy.random.default_rng`.
+
+    Returns:
+        `(lo, hi)`: cận dưới/trên CI 95% của hiệu hai tỉ số (A − B).
+
+    Raises:
+        ValueError: Sai shape, không hữu hạn, tổng mẫu số của A hoặc B bằng 0, hoặc tham số
+            block/n_boot sai, hoặc mọi lần resample đều có mẫu số 0.
+    """
+    arrs = [
+        _as_finite_1d(x, name)
+        for x, name in ((num_a, "num_a"), (den_a, "den_a"), (num_b, "num_b"), (den_b, "den_b"))
+    ]
+    if len({a.shape for a in arrs}) != 1:
+        raise ValueError(f"num/den của A và B phải cùng shape, nhận {[a.shape for a in arrs]}")
+    if arrs[1].sum() == 0.0 or arrs[3].sum() == 0.0:
+        raise ValueError("Tổng mẫu số bằng 0: tỉ số không xác định")
+    block, n_boot = _resolve_cbb_params(arrs[0].size, block, n_boot)
+    starts = _cbb_starts(arrs[0].size, block, n_boot, seed)
+    s_na, s_da, s_nb, s_db = (_cbb_sums(a, block, starts) for a in arrs)
+    ok = (s_da > 0) & (s_db > 0)
+    if not ok.any():
+        raise ValueError("Mọi lần resample đều có tổng mẫu số bằng 0: không tính được CI")
+    if not ok.all():
+        logger.warning(
+            "paired_ratio_cbb: loại %d/%d lần resample có mẫu số bằng 0", (~ok).sum(), n_boot
+        )
+    lo, hi = np.percentile(s_na[ok] / s_da[ok] - s_nb[ok] / s_db[ok], _CI_PCT)
+    return float(lo), float(hi)

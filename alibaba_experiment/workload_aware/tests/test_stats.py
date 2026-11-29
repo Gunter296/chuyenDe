@@ -268,3 +268,28 @@ def test_ratio_cbb_rejects_zero_denominator() -> None:
         ratio_cbb(np.ones(20), np.zeros(20), block=4, n_boot=10, seed=0)
     with pytest.raises(ValueError, match="shape"):
         ratio_cbb(np.ones(20), np.ones(19), block=4, n_boot=10, seed=0)
+
+
+def test_paired_ratio_cbb_constant_and_validation() -> None:
+    from wa.eval.stats import paired_ratio_cbb
+
+    n = 60
+    lo, hi = paired_ratio_cbb(
+        np.full(n, 1.0), np.full(n, 2.0), np.full(n, 0.5), np.full(n, 2.0), 12, 100, 0
+    )
+    assert lo == pytest.approx(0.25) and hi == pytest.approx(0.25)
+    with pytest.raises(ValueError):
+        paired_ratio_cbb(np.ones(n), np.ones(n), np.ones(n), np.ones(n - 1), 12, 100, 0)
+    with pytest.raises(ValueError):
+        paired_ratio_cbb(np.ones(n), np.zeros(n), np.ones(n), np.ones(n), 12, 100, 0)
+
+
+def test_paired_ratio_cbb_equals_unpaired_when_b_constant() -> None:
+    from wa.eval.stats import paired_ratio_cbb
+
+    rng = np.random.default_rng(1)
+    na, da = rng.random(80), rng.random(80) + 1.0
+    nb, db = np.full(80, 3.0), np.full(80, 1.0)  # tỉ số B luôn bằng 3
+    lo, hi = paired_ratio_cbb(na, da, nb, db, 12, 500, 0)
+    r_lo, r_hi = ratio_cbb(na, da, 12, 500, 0)
+    assert lo == pytest.approx(r_lo - 3.0) and hi == pytest.approx(r_hi - 3.0)
