@@ -469,7 +469,7 @@ workload_aware/
   - `circular_block_bootstrap(d: np.ndarray, block: int, n_boot: int, seed: int) -> tuple[float, float]`: CI 95% của mean.
   - `ratio_cbb(num: np.ndarray, den: np.ndarray, block: int, n_boot: int, seed: int) -> tuple[float, float]`
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
   - MAE và RMSE với số đã biết.
   - `assert holm([0.01, 0.04, 0.03]) == pytest.approx([0.03, 0.06, 0.06])`
   - `test_dm_zero_variance`: d toàn 0 → p = 1.0.
@@ -478,10 +478,10 @@ workload_aware/
   - `test_cbb_wraps`: block vượt cuối chuỗi thì quay về đầu.
   - `test_hl_ci_contains_shift`
   - `test_ap_perfect`: AP = 1.0.
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3:** Implement bằng `scipy.stats.wilcoxon` và `scipy.stats.t`.
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): forecast metrics and statistical tests`.
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3:** Implement bằng `scipy.stats.wilcoxon` và `scipy.stats.t`.
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): forecast metrics and statistical tests`.
 
 ### Task 8: Stage 03 — forecasting
 
