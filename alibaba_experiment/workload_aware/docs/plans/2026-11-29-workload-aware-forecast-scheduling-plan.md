@@ -709,15 +709,15 @@ workload_aware/
   - **Ngay trên mỗi bảng có một `<p class="what">` mô tả: đang so sánh cái gì, trên dữ liệu nào.** Dùng đúng 3 phép so sánh forecasting ở §4.7.
   - Bảng sort được bằng JS, ô tốt nhất in đậm, ✓ đánh dấu kết luận có ý nghĩa theo quy tắc ở §4.7 và §6.4.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
   - `test_report_self_contained`: không có `src="http` và không có `<link href=`.
   - `test_report_sections`: đủ 9 tiêu đề mục.
   - `test_every_table_has_caption`: mỗi `<table>` có `<p class="what">` ngay trước.
   - `test_report_from_fixture_results`
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): self-contained HTML report`.
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): self-contained HTML report`.
 
 ### Task 14: run_all, benchmark, smoke run, README
 

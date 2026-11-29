@@ -41,7 +41,7 @@ seeds:
   sched_main: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
   sched_robust: [0, 1, 2]
   tune: [0, 1]
-stats: {n_boot: 10000, block_len: 12, block_sens: [6, 36]}
+stats: {n_boot: 10000, block_len: 12, block_sens: [6, 36], boot_seed: 0}
 io: {chunksize: 2000000}
 # Ngân sách (spec 12.1). B = mặc định; A = chỉ tune MOMS cho GNN+GRU.
 budget:
