@@ -61,3 +61,16 @@ def test_run_once_cleans_partial(tmp_path):
     (d / "stale.txt").write_text("x")
     run_once(d, lambda p: None)
     assert not (d / "stale.txt").exists() and (d / "DONE").exists()
+
+
+def test_config_cached(tmp_path, monkeypatch):
+    from wa.config import get_config
+
+    monkeypatch.delenv("WA_DATA_DIR", raising=False)
+    assert get_config() is get_config()  # không đọc lại YAML
+    a, b = load_config(), load_config()
+    assert a == b and a is not b  # load_config trả bản sao, sửa không ảnh hưởng cache
+    a["bin_s"] = -1
+    assert load_config()["bin_s"] == 300 and get_config()["bin_s"] == 300
+    monkeypatch.setenv("WA_DATA_DIR", str(tmp_path))
+    assert get_config()["data_dir"] == tmp_path  # khoá cache gồm WA_DATA_DIR

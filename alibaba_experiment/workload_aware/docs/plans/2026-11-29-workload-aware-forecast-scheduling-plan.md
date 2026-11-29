@@ -317,7 +317,7 @@ workload_aware/
     - `instagg.parquet`
     - `fit_tables.npz`
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
   - `overlap_seconds(np.array([250]), np.array([610]), k)` cho `[50]`, `[300]`, `[10]` với k = 0, 1, 2.
   - `test_join_units`: plan_cpu = 96 → `r_cpu == 1.0`; plan_cpu rỗng → median của task_type.
   - `test_censored_and_zero_duration`: end = 0 → `censored`; end = start → `duration == 0`, không raise.
@@ -330,13 +330,13 @@ workload_aware/
   - `test_rho_pooled_fallback`
   - `test_gamma`: r_eff = [1, 2, 3] → `gamma([1.5]) == 1.5*2/3` và `gamma([-1]) == 0`.
   - `test_instagg_no_future`: instance có start ≥ 300(k+1) không xuất hiện ở bin k.
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3: Implement.**
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3: Implement.**
   - KM theo công thức $\hat S(x)=\prod_{t_i\le x}(1-d_i/n_i)$.
   - batch_task đọc theo chunk, chỉ giữ các job có trong instance.
   - Script log: tỉ lệ join (kỳ vọng 1.0), số instance censored (kỳ vọng khoảng 18.073 trên toàn file), số instance có end = start.
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): workload join, InstAgg, Kaplan-Meier, fit tables`.
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): workload join, InstAgg, Kaplan-Meier, fit tables`.
 
 ### Task 4: Snapshot graph và dataset
 

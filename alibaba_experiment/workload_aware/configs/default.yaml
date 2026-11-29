@@ -23,6 +23,7 @@ moms:
   queue_max_bins: 3
   min_type_count: 100
   eps: 1.0e-8
+  s_floor: 1.0e-6  # spec §5.2c: S(e) < 1e-6 thì tỉ số survival đặt bằng 1
 sim:
   N_default: 40
   N_robust: [20, 80]
