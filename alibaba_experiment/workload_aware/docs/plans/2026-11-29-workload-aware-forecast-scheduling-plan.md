@@ -402,17 +402,17 @@ workload_aware/
     - Early stopping theo MAE (thang %) trên val, với patience và max_epochs từ config.
     - Grad clip 1.0; lưu checkpoint tốt nhất; trả về history.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
   - Shape đầu ra của mỗi model.
   - `test_mask_both_ends`: target = 1e6 ở vị trí valid = 0 → loss không đổi.
   - `test_masked_mse_value`: pred = 0, target = 1, valid toàn 1 → loss 1.0; một nửa valid → vẫn 1.0.
   - `test_reconstruct`: y_k = 40, μ = 1, σ = 2, Δ̂ = 1 → 43; Δ̂ = 100 → 100 (clip).
   - `test_seed_reproducible`
   - `test_early_stopping`: val không cải thiện → dừng sau `patience + 1` epoch.
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): baselines, masked loss, trainer`.
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): baselines, masked loss, trainer`.
 
 ### Task 6: Heterogeneous GraphSAGE + GRU
 
