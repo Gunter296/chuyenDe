@@ -354,3 +354,11 @@ def test_load_stream(tmp_path: Path) -> None:
         load_stream(cfg, "cal", sample_p=0.0)
     with pytest.raises(ValueError):
         load_stream(cfg, "bogus")
+
+
+def test_latency_bin_recorded(tmp_path: Path) -> None:
+    ft, stream, b_true, bhat, mem = _leak_setup(tmp_path, seed=2)
+    ctx = make_ctx(ft, bhat, b_true, mem)
+    r = simulate(FirstFit(), stream, ctx, (1, b_true.shape[1]), record_decisions=False)
+    assert r.latency_k is not None and len(r.latency_k) == len(r.latency_us)
+    assert r.latency_k.min() >= 1 and r.latency_k.max() < b_true.shape[1]

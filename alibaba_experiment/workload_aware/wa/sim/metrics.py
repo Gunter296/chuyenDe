@@ -13,8 +13,8 @@ Quy ước chung:
     trông tốt hơn ở metric này (instance chờ lâu bị loại khỏi trung bình), nên luôn đọc cùng
     Rejection. Instance reject luôn có waited = 3
     theo luật hàng đợi nên không đưa vào để tránh trộn với Rejection.
-  * `latency_*` lấy toàn bộ lời gọi `choose` của run (gồm warm-up), vì `SimResult` không lưu
-    bin của từng lời gọi.
+  * `latency_*` chỉ lấy các lời gọi `choose` có bin nằm trong `measure` (loại warm-up) khi
+    `SimResult.latency_k` có; nếu không có thì lấy toàn bộ lời gọi.
 """
 
 from __future__ import annotations
@@ -217,8 +217,11 @@ def compute_metrics(
     for name, (num, den) in RATIO_METRICS.items():
         out[name] = _safe_ratio(s[num].sum(), s[den].sum())
     out["frac_U_over_100"] = float((res.U_cpu[:, k_lo:k_hi] > 100.0).mean())
-    if res.latency_us.size:
-        p50, p99 = np.percentile(res.latency_us, _LATENCY_PCT)
+    lat = res.latency_us
+    if res.latency_k is not None:  # chỉ các lần gọi trong đoạn đo, loại warm-up
+        lat = lat[(res.latency_k >= k_lo) & (res.latency_k < k_hi)]
+    if lat.size:
+        p50, p99 = np.percentile(lat, _LATENCY_PCT)
     else:
         p50 = p99 = float("nan")
     out["latency_p50_us"] = float(p50)

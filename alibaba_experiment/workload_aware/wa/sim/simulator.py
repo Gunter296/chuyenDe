@@ -55,6 +55,8 @@ class SimResult:
             của máy được chọn (NaN với policy không có OR).
         latency_us: float64[n_call], thời gian mỗi lần gọi `policy.choose` (µs), gồm cả lần
             thất bại; không gồm inference của model.
+        latency_k: int64[n_call], bin của từng lần gọi (cùng thứ tự `latency_us`); cho phép
+            metric chỉ lấy latency trong đoạn đo, loại warm-up (Spec §6.1, §12.1).
         k_range: Khoảng bin đã chạy (half-open).
     """
 
@@ -70,6 +72,7 @@ class SimResult:
     decisions: pd.DataFrame
     latency_us: np.ndarray
     k_range: tuple[int, int]
+    latency_k: np.ndarray | None = None
 
 
 # ------------------------------------------------------------------------------ ground truth
@@ -226,6 +229,7 @@ def simulate(
     rejected = np.zeros(n_j, dtype=bool)
     k_arr = np.floor(start / bin_s).astype(np.int64)
     latency: list[float] = []
+    latency_bin: list[int] = []
     dec: list[tuple[int, int, int, float]] = []
     heap: list[tuple[float, int]] = []  # (end hiệu lực, j); hoà theo j cho tất định
 
@@ -242,6 +246,7 @@ def simulate(
         t0 = time.perf_counter_ns()
         mm = policy.choose(view, state, k, t, ctx)
         latency.append((time.perf_counter_ns() - t0) / _NS_PER_US)
+        latency_bin.append(k)
         waited[jj] = k - k_arr[jj]
         if mm is None:
             return False
@@ -334,4 +339,5 @@ def simulate(
         decisions=decisions,
         latency_us=np.asarray(latency, dtype=np.float64),
         k_range=(k0, k1),
+        latency_k=np.asarray(latency_bin, dtype=np.int64),
     )

@@ -678,16 +678,16 @@ workload_aware/
     - Mỗi spec bọc trong `run_once`.
     - Cập nhật tiến độ vào `results/progress.log`.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
   - `len(simplex_grid(0.25)) == 15`, mỗi tổ hợp có tổng bằng 1.
   - `test_select_weights_constraint`: tổ hợp có overload thấp nhất nhưng vi phạm ràng buộc rejection thì không được chọn.
   - `test_matrix_counts_B`: tune 450 spec MOMS, chính 110, robustness 132.
   - `test_resume_skips_done`: tạo sẵn `DONE` → spec không được chạy.
   - `test_subcluster_deterministic`
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): MOMS tuning and scheduling experiments`.
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): MOMS tuning and scheduling experiments`.
 
 ### Task 13: Stage 06 — report HTML
 

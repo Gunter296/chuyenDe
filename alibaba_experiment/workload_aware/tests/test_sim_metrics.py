@@ -198,3 +198,11 @@ def test_sla_threshold_fixed_not_policy_theta(monkeypatch: pytest.MonkeyPatch) -
     u = np.full((1, 2), 85.0)
     res = make_res(u, m=[0], start=[0.0], end=[600.0], k_arrival=[0])
     assert compute_metrics(res, 5.0, GAMMA, (0, 2))["sla_time"] == pytest.approx(1.0)
+
+
+def test_latency_excludes_warmup() -> None:
+    # M1 (review Task 12): chỉ các lần gọi trong đoạn đo (bin 1) được tính; bin 0 là warm-up.
+    res = make_res(np.zeros((1, 2)), latency=[1000.0, 1000.0, 10.0, 20.0])
+    res.latency_k = np.array([0, 0, 1, 1])
+    out = compute_metrics(res, 1.0, GammaTable.from_requests(np.array([1.0])), (1, 2))
+    assert out["latency_p50_us"] == pytest.approx(15.0)
