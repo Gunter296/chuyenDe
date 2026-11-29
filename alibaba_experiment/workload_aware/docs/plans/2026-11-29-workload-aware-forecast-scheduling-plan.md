@@ -596,7 +596,7 @@ workload_aware/
     - `decisions`: OR của máy được chọn, k, m
     - `latency_us[]`
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
   - `test_moms_avoids_predicted_overload`: dùng ví dụ trong spec. B̂ = 78/55/50, r = 10, eps = 0 → MOMS không chọn M1; LeastLoaded với B_obs = 40/55/60 chọn M1.
   - `test_queue_then_reject`: mem_req = 100 ở mọi máy → reject ở lần thử tại k_arrival + 4, `waited_bins == 3`.
   - `test_same_rules_all_policies`: cùng kịch bản, mọi policy cho cùng tập instance bị reject.
@@ -605,10 +605,10 @@ workload_aware/
   - `test_delay_shifts_load`: chờ 1 bin → tải dời đúng 300 s.
   - `test_zero_duration_no_load`
   - `test_I_update_rules`: đặt rồi kết thúc → I trở lại giá trị ban đầu.
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3:** Implement. Các phép tính nặng ($c_{i,b}$ hàng loạt, OR, Frag) gọi numba; vòng lặp event viết bằng Python trên numpy.
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): cluster state, policies, trace-driven simulator`.
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3:** Implement. Các phép tính nặng ($c_{i,b}$ hàng loạt, OR, Frag) gọi numba; vòng lặp event viết bằng Python trên numpy.
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): cluster state, policies, trace-driven simulator`.
 
 ### Task 11: Metric scheduling
 
