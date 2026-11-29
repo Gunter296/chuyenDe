@@ -6,13 +6,16 @@ import logging
 import random
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
 from torch import nn
 
 from wa.data.scaling import DeltaScaler
+
+if TYPE_CHECKING:
+    from wa.models.hetero_gnn_gru import HeteroGNNGRU
 
 logger = logging.getLogger(__name__)
 
@@ -171,3 +174,36 @@ def train_loop(
     else:
         model.load_state_dict(torch.load(ckpt_path, map_location=device))
     return hist
+
+
+def gnn_block_step(
+    model: HeteroGNNGRU, item: dict[str, Any], device: torch.device | str
+) -> torch.Tensor:
+    """Loss của một block `BlockDataset` cho `HeteroGNNGRU` (Spec §4.4(6), §4.5, §12.2).
+
+    Số origin `nb = target.shape[0]`; T suy ra từ độ dài `graphs`: `T = len(graphs) - nb + 1`
+    (BlockDataset nạp `T - 1` snapshot đệm trước origin đầu). Loss là `masked_mse`:
+    L = sum(M * (pred - target)^2) / (2 * sum(M)), điểm `valid = 0` bị loại (Review Focus #1).
+    Snapshot được chuyển sang `device` tại chỗ (BlockDataset nạp bản mới từ đĩa mỗi lần).
+
+    Args:
+        model: `HeteroGNNGRU`.
+        item: Một phần tử của `BlockDataset`: `graphs` (list HeteroData), `target`
+            `(nb, M, H, 2)`, `valid` `(nb, M, H)`.
+        device: Device tính toán.
+
+    Returns:
+        Loss scalar (còn graph để `backward`).
+
+    Raises:
+        ValueError: Số snapshot không đủ cho T >= 1.
+    """
+    graphs = item["graphs"]
+    target = item["target"].to(device)
+    valid = item["valid"].to(device)
+    n_b = int(target.shape[0])
+    t_win = len(graphs) - n_b + 1
+    if t_win < 1:
+        raise ValueError(f"Cần ít nhất {n_b} snapshot cho {n_b} origin, nhận {len(graphs)}")
+    pred = model.forward_block([g.to(device) for g in graphs], n_b, t_win)
+    return masked_mse(pred, target, valid)

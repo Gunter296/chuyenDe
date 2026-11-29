@@ -435,15 +435,15 @@ workload_aware/
       3. Đưa qua `nn.GRU(64, 64, batch_first=True)` với $s_0 = 0$, lấy hidden cuối, rồi `Linear(64, n_h·2)`.
   - `gnn_block_step(model, item, device) -> Tensor` (trả về loss)
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
   - `test_block_equals_per_window`: kết quả `forward_block` khớp với chạy từng cửa sổ riêng (atol 1e-5).
   - `test_encode_called_once_per_snapshot`: đếm số lần gọi `encode` bằng mock, phải bằng `block + T − 1`.
   - `test_overfit_tiny`: loss < 1e-3 trên 1 block sau 300 bước.
   - `test_each_edge_set_runs`: cả 4 edge_set đều forward được.
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): hetero GraphSAGE + GRU with block training`.
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): hetero GraphSAGE + GRU with block training`.
 
 ### Task 7: Metric forecasting và kiểm định
 
