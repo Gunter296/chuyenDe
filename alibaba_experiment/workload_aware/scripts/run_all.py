@@ -35,6 +35,9 @@ STAGES: dict[str, str] = {
     "05": "05_run_sched.py",
     "06": "06_report.py",
 }
+# Stage chạy lại thì kết quả của các stage này cũ đi: 04 có thể đổi `selected.json` nên 05-06
+# phải chạy lại (H1 scenario 3); 05 có run mới nên report 06 phải dựng lại.
+INVALIDATES: dict[str, tuple[str, ...]] = {"04": ("05", "06"), "05": ("06",)}
 
 
 def parse_stage(text: str) -> str:
@@ -111,6 +114,8 @@ def _note(cfg: dict, msg: str) -> None:
 def run_stage(stage: str, budget: str, cfg: dict, plan: list[str], force: bool) -> None:
     """Chạy một stage (trừ khi đã có `DONE`) và ghi tiến độ.
 
+    Stage chạy thật (không bỏ qua) thì xoá `DONE` của các stage phụ thuộc (`INVALIDATES`).
+
     Args:
         stage: Mã stage.
         budget: `B`, `A` hoặc `smoke`.
@@ -138,6 +143,11 @@ def run_stage(stage: str, budget: str, cfg: dict, plan: list[str], force: bool) 
     # Stage 00 không benchmark được khi chưa có cache: chưa đánh dấu DONE để chạy lại sau stage 02.
     if stage != "00" or _benchmarked(cfg):
         mark_stage_done(stage_dir(cfg, stage))
+    for later in INVALIDATES.get(stage, ()):
+        stale = stage_marker(stage_dir(cfg, later))
+        if stale.exists():
+            stale.unlink()
+            _note(cfg, f"Stage {later}: xoá DONE vì stage {stage} vừa chạy lại")
     _note(cfg, f"Stage {stage} xong sau {time.time() - t0:.0f} s")
 
 

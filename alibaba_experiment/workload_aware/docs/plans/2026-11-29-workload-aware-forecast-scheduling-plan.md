@@ -757,15 +757,15 @@ workload_aware/
 
 ### Task 15: Review toàn nhánh và bàn giao
 
-- [ ] **Step 1:** Chạy `engineering:code-review` trên `git diff main...feat/workload-aware`, tập trung vào:
+- [x] **Step 1:** Chạy `engineering:code-review` trên `git diff main...feat/workload-aware`, tập trung vào:
   - Leakage: ràng buộc thời gian, các cột bị cấm.
   - Công thức có khớp spec §4.3–§6.4 không.
   - Đơn vị: /96, %, giây.
   - Khả năng resume.
   - Docstring và comment theo coding standard.
-- [ ] **Step 2:** Sửa mọi finding mức Critical/High. Chạy lại `pytest -q`, `ruff check .` và smoke run.
-- [ ] **Step 3:** Commit `chore(wa): address final review`. **Không push.**
-- [ ] **Step 4:** Báo cho người dùng:
+- [x] **Step 2:** Sửa mọi finding mức Critical/High. Chạy lại `pytest -q`, `ruff check .` và smoke run.
+- [x] **Step 3:** Commit `chore(wa): address final review`. **Không push.**
+- [x] **Step 4:** Báo cho người dùng:
   - Lệnh chạy đầy đủ: `python scripts/run_all.py --budget B`.
   - Thời gian ước lượng (lấy từ benchmark).
   - Nếu `nvidia-smi` báo CUDA < 11.8 thì cần cập nhật driver NVIDIA trước khi chạy.

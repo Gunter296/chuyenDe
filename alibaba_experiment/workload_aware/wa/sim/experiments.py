@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import gc
+import hashlib
 import json
 import logging
 import os
@@ -354,6 +355,59 @@ def run_dir(spec: RunSpec, cfg: dict[str, Any]) -> Path:
     return base / "sched" / spec.exp / _label(spec) / cond / f"seed{spec.seed}"
 
 
+SPEC_META = "spec.json"  # hash + spec của run, kiểm tra khi resume (H1 scenario 3)
+
+
+def spec_hash(spec: RunSpec) -> str:
+    """Hash ngắn (12 ký tự hex) của toàn bộ spec, gồm (w, τ) lấy từ `selected.json`.
+
+    Thư mục run sched không mã hoá w/τ (`run_dir`), nên hash này là thứ phân biệt kết quả của
+    hai lần chọn trọng số khác nhau.
+
+    Args:
+        spec: Run cần hash.
+
+    Returns:
+        12 ký tự đầu của SHA-1 trên JSON chuẩn hoá của `asdict(spec)`.
+    """
+    canon = json.dumps(asdict(spec), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha1(canon.encode("utf-8")).hexdigest()[:12]
+
+
+def _stored_hash(d: Path) -> str | None:
+    """Hash spec đã lưu trong thư mục run; None nếu không đọc được.
+
+    Ưu tiên `spec.json`; run cũ (trước khi có file này) dùng khoá `spec` trong `metrics.json`.
+    """
+    meta = d / SPEC_META
+    if meta.is_file():
+        return json.loads(meta.read_text(encoding="utf-8")).get("hash")
+    metrics = d / "metrics.json"
+    if metrics.is_file():
+        raw = json.loads(metrics.read_text(encoding="utf-8")).get("spec")
+        if isinstance(raw, dict):
+            raw = {k: tuple(v) if isinstance(v, list) else v for k, v in raw.items()}
+            return spec_hash(RunSpec(**raw))
+    return None
+
+
+def run_is_current(spec: RunSpec, cfg: dict[str, Any]) -> bool:
+    """True nếu run của `spec` đã `DONE` và được chạy với đúng spec này (cùng w, τ, ...).
+
+    Run `DONE` nhưng hash khác (ví dụ `selected.json` đã đổi sau khi chạy lại stage 04) coi như
+    chưa chạy: `run_spec` sẽ xoá và chạy lại, không dùng kết quả cũ.
+
+    Args:
+        spec: Run cần kiểm tra.
+        cfg: Cấu hình (`results_dir` đã scope theo budget).
+
+    Returns:
+        True nếu dùng lại được kết quả trong `run_dir(spec, cfg)`.
+    """
+    d = run_dir(spec, cfg)
+    return (d / DONE_NAME).exists() and _stored_hash(d) == spec_hash(spec)
+
+
 def subcluster(seed: int, pool: np.ndarray, n: int) -> np.ndarray:
     """Chọn N máy: `default_rng(seed).choice(pool, n, replace=False)` (Spec §6.1)."""
     return np.random.default_rng(int(seed)).choice(np.asarray(pool), int(n), replace=False)
@@ -532,8 +586,9 @@ def _execute(
 def run_spec(spec: RunSpec, cfg: dict[str, Any]) -> None:
     """Chạy một spec nếu chưa có `DONE` (Spec §12.3).
 
-    Run đã `DONE` thì bỏ qua; run dở bị xoá rồi chạy lại. Ghi `metrics.json`, `series.npz`,
-    `decisions.parquet` (chỉ MOMS) và `DONE` vào `run_dir(spec, cfg)`.
+    Run đã `DONE` với đúng spec (`run_is_current`) thì bỏ qua; run dở, hoặc `DONE` nhưng spec
+    khác (w/τ đã đổi), bị xoá rồi chạy lại. Ghi `metrics.json`, `series.npz`,
+    `decisions.parquet` (chỉ MOMS), `spec.json` (hash + spec) và `DONE` vào `run_dir(spec, cfg)`.
 
     Args:
         spec: Run cần chạy.
@@ -543,13 +598,21 @@ def run_spec(spec: RunSpec, cfg: dict[str, Any]) -> None:
         FileNotFoundError: Thiếu cache (chạy script 01, 02, 03 trước).
     """
     d = run_dir(spec, cfg)
-    if (d / DONE_NAME).exists():
+    if run_is_current(spec, cfg):
         logger.info("Bỏ qua (DONE): %s", d)
         return
+    if (d / DONE_NAME).exists():
+        # Kết quả của spec khác (w/τ cũ): bỏ DONE để run_once xoá thư mục và chạy lại.
+        logger.warning("Spec đổi (hash %s), chạy lại: %s", spec_hash(spec), d)
+        (d / DONE_NAME).unlink()
 
     def body(out: Path) -> None:
         env = load_env(cfg)
         _execute(spec, cfg, out, env, _stream_for(cfg, spec.split))
+        (out / SPEC_META).write_text(
+            json.dumps({"hash": spec_hash(spec), "spec": asdict(spec)}, ensure_ascii=False),
+            encoding="utf-8",
+        )
 
     run_once(d, body)
 
@@ -582,7 +645,7 @@ def run_specs(specs: list[RunSpec], cfg: dict[str, Any], tag: str) -> int:
     Returns:
         Số spec đã chạy trong lần gọi này.
     """
-    pending = [s for s in specs if not (run_dir(s, cfg) / DONE_NAME).exists()]
+    pending = [s for s in specs if not run_is_current(s, cfg)]
     total, t0 = len(pending), time.time()
     progress = Path(cfg["results_dir"]) / "progress.log"
     progress.parent.mkdir(parents=True, exist_ok=True)
@@ -624,7 +687,7 @@ def collect_tune(specs: list[RunSpec], cfg: dict[str, Any]) -> pd.DataFrame:
     rows = []
     for s in specs:
         d = run_dir(s, cfg)
-        if not (d / DONE_NAME).exists():
+        if not run_is_current(s, cfg):
             raise FileNotFoundError(f"Run tune chưa xong: {d}")
         m = json.loads((d / "metrics.json").read_text(encoding="utf-8"))
         w = s.w if s.w is not None else (np.nan,) * 3

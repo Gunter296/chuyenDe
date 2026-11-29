@@ -98,6 +98,7 @@ def test_resume_skips_done(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     d = ex.run_dir(spec, cfg)
     d.mkdir(parents=True)
     (d / DONE_NAME).write_text("ok")
+    (d / ex.SPEC_META).write_text(json.dumps({"hash": ex.spec_hash(spec)}))  # run của đúng spec
     calls: list[int] = []
     monkeypatch.setattr(ex, "_execute", lambda *a, **k: calls.append(1))
     monkeypatch.setattr(ex, "load_env", lambda cfg: None)
@@ -109,6 +110,53 @@ def test_resume_skips_done(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     (d / "junk.txt").write_text("x")
     ex.run_spec(spec, cfg)
     assert calls == [1] and not (d / "junk.txt").exists()
+
+
+def test_sched_rerun_when_selected_weights_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # H1 scenario 3: run sched đã DONE với (w, τ) cũ không được dùng lại khi selected.json đổi.
+    cfg = load_config()
+    cfg["results_dir"] = tmp_path
+    old = RunSpec(
+        "main", "moms", "gnn_gru", (0.5, 0.3, 0.2), 0.5, "joint", 40, 80.0, None, 0, "test"
+    )
+    new = RunSpec(
+        "main", "moms", "gnn_gru", (0.25, 0.5, 0.25), 0.7, "joint", 40, 80.0, None, 0, "test"
+    )
+    assert ex.run_dir(old, cfg) == ex.run_dir(new, cfg)  # cùng thư mục: path không mã hoá w/τ
+    calls: list[RunSpec] = []
+
+    def fake_execute(spec, cfg, out, env, stream) -> None:
+        calls.append(spec)
+        (out / "metrics.json").write_text(json.dumps({"spec": ex.asdict(spec)}), encoding="utf-8")
+
+    monkeypatch.setattr(ex, "_execute", fake_execute)
+    monkeypatch.setattr(ex, "load_env", lambda cfg: None)
+    monkeypatch.setattr(ex, "_stream_for", lambda cfg, split: None)
+    ex.run_spec(old, cfg)
+    ex.run_spec(old, cfg)
+    assert calls == [old]  # cùng spec: resume bỏ qua
+    ex.run_spec(new, cfg)
+    assert calls == [old, new]  # (w, τ) đổi: chạy lại, không dùng kết quả cũ
+    m = json.loads((ex.run_dir(new, cfg) / "metrics.json").read_text(encoding="utf-8"))
+    assert tuple(m["spec"]["w"]) == new.w
+    assert ex.run_is_current(new, cfg) and not ex.run_is_current(old, cfg)
+
+
+def test_run_is_current_legacy_dir_uses_metrics_spec(tmp_path: Path) -> None:
+    # Run cũ (trước khi có spec.json) vẫn được nhận nếu metrics.json khớp spec.
+    cfg = load_config()
+    cfg["results_dir"] = tmp_path
+    spec = RunSpec("main", "ll", None, None, None, "joint", 40, 80.0, None, 0, "test")
+    d = ex.run_dir(spec, cfg)
+    d.mkdir(parents=True)
+    (d / "metrics.json").write_text(json.dumps({"spec": ex.asdict(spec)}), encoding="utf-8")
+    assert not ex.run_is_current(spec, cfg)  # chưa có DONE
+    (d / DONE_NAME).write_text("ok")
+    assert ex.run_is_current(spec, cfg)
+    other = RunSpec("main", "ll", None, None, None, "joint", 40, 80.0, None, 0, "test")
+    assert ex.run_is_current(other, cfg)
 
 
 N_BINS = 200

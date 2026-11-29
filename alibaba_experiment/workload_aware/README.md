@@ -25,7 +25,8 @@ stage 00 sẽ in cảnh báo kèm hướng dẫn cập nhật driver.
 
 Dữ liệu (6 file CSV, 8,1 GB) mặc định đọc từ `../../data` (tức `ROOT/data`); đổi bằng biến môi
 trường `WA_DATA_DIR`. Hai biến tuỳ chọn khác: `WA_CACHE_DIR` (mặc định `cache/`) và
-`WA_RESULTS_DIR` (mặc định `results/`). Dữ liệu chỉ được đọc, không bao giờ bị ghi.
+`WA_RESULTS_DIR` (mặc định `results/`; mỗi budget ghi vào thư mục con `<gốc>/<budget>/`). Dữ liệu
+chỉ được đọc, không bao giờ bị ghi.
 
 ## 2. Chạy
 
@@ -40,8 +41,8 @@ python scripts/run_all.py --budget B --only 06   # chỉ sinh lại report
 
 | Budget | Nội dung | Thư mục |
 |---|---|---|
-| `B` (mặc định) | 200 máy, 8 ngày, forecasting 5 seed, tune MOMS đủ 5 nguồn x 15 tổ hợp x 3 tau x 2 seed | `results/`, `cache/` |
-| `A` | như B nhưng tune MOMS chỉ cho GNN+GRU, các nguồn khác dùng chung trọng số | `results/`, `cache/` (dùng chung với B) |
+| `B` (mặc định) | 200 máy, 8 ngày, forecasting 5 seed, tune MOMS đủ 5 nguồn x 15 tổ hợp x 3 tau x 2 seed | `results/B/`, `cache/` |
+| `A` | như B nhưng tune MOMS chỉ cho GNN+GRU, các nguồn khác dùng chung trọng số | `results/A/`, `cache/` (cache dùng chung với B) |
 | `smoke` | 10 máy, N = 5, full trace 8 ngày (2304 bin, split 70/5/5/20 như B), 1 seed, 2 epoch, lưới 3 tổ hợp, 1 tau | `results/smoke/`, `cache/smoke/` |
 
 **Về smoke.** Quyết định người dùng 2026-11-29: smoke chạy trên dữ liệu thật với toàn bộ trace (2304
@@ -74,14 +75,18 @@ nó ngay sau stage 02 để có ETA cho stage 03-05.
 
 Cứ ngắt (Ctrl+C) hoặc tắt máy, rồi chạy lại đúng lệnh cũ:
 
-- Mỗi stage xong có file `DONE` (`cache/stages/01|02/` và `results/stages/NN/`); stage đã `DONE` bị bỏ qua.
+- Mỗi stage xong có file `DONE` (`cache/stages/01|02/` và `results/<budget>/stages/NN/`); stage đã `DONE` bị bỏ qua.
+- Kết quả tách theo budget (`results/A/`, `results/B/`, `results/smoke/`), nên chạy A sau B (hay
+  ngược lại) không bỏ qua stage hay trộn kết quả của budget kia. Chỉ cache 01-02 là A và B dùng chung;
+  A có forecasting (stage 03) riêng trong `results/A/forecast/`.
 - Stage 03-05 resume theo từng run: run có `DONE` bị bỏ qua, run dở bị xoá rồi chạy lại, nên kết quả không bị trộn.
+- Run tune/sched chỉ được dùng lại khi hash spec trong `spec.json` khớp (w, tau lấy từ `selected.json`); stage 04 chạy lại thì `DONE` của 05-06 bị xoá, và run sched có w/tau cũ bị chạy lại.
 - Muốn chạy lại một stage đã xong: `--only NN` (xoá `DONE` của stage đó rồi chạy).
-- Tiến độ và ETA ghi vào `results/progress.log`; log từng stage nằm cạnh kết quả của stage đó.
+- Tiến độ và ETA ghi vào `results/<budget>/progress.log`; log từng stage nằm cạnh kết quả của stage đó.
 
 ### Thời gian dự kiến
 
-Số đo thật nằm trong `results/benchmark.json` (chạy stage 00). Ghi chú về cách ước lượng: chỉ tính
+Số đo thật nằm trong `results/<budget>/benchmark.json` (chạy stage 00; số đo B ở `results/B/benchmark.json`). Ghi chú về cách ước lượng: chỉ tính
 stage 03-05 (stage 01-02 chạy một lần, phụ thuộc tốc độ đĩa), giả định chi phí simulator tuyến
 tính theo số bin và N, và số tiến trình song song là `min(5, số CPU - 1)`. Phần "thường gặp"
 giả định early stopping dừng ở khoảng một nửa `max_epochs`; phần "xấu nhất" chạy đủ 100 epoch.
@@ -112,10 +117,10 @@ tests/                   pytest (dữ liệu tổng hợp nhỏ; test_smoke.py c
 docs/                    spec, plan, nhật ký quyết định
 cache/                   parquet, fit_tables.npz, scalers.json, snapshots/{edge_set}/G_k.pt
 cache/smoke/             cache của budget smoke
-results/                 kết quả (xem bên dưới); results/smoke/ cho smoke
+results/{A,B,smoke}/     kết quả, mỗi budget một thư mục (xem bên dưới)
 ```
 
-## 4. Các file kết quả (`results/`)
+## 4. Các file kết quả (`results/<budget>/`)
 
 | Đường dẫn | Ý nghĩa |
 |---|---|
@@ -125,7 +130,7 @@ results/                 kết quả (xem bên dưới); results/smoke/ cho smok
 | `forecast/{model}/seed{s}/` | `model.pt`, `predictions.npz` (`y_hat[K_origin, M, H, 2]`, thang %), `history.json`, `DONE` |
 | `forecast/summary/` | `per_machine_mae.csv`, `pooled.csv`, `mase.csv`, `overload.csv`, `mean200.csv`, `tests.csv`, `latency.csv` |
 | `tune/` | `selected.json` (w, tau_OR đã chọn cho từng nguồn), `pareto.csv`, các run tune |
-| `sched/{exp}/{policy}/.../seed{s}/` | `metrics.json`, `series.npz`, `decisions.parquet` (MOMS), `DONE` |
+| `sched/{exp}/{policy}/.../seed{s}/` | `metrics.json`, `series.npz`, `decisions.parquet` (MOMS), `spec.json` (hash của spec, gồm w/tau đã chọn), `DONE` |
 | `report/report.html` | Báo cáo tự chứa; kèm `tables/*.csv` và `summary.md` |
 
 Quy tắc chống "chỉnh theo test": hyperparameter và trọng số chỉ chọn trên val/cal; không sửa cấu

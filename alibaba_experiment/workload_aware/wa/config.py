@@ -81,9 +81,11 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
 def scope_results_to_budget(cfg: dict[str, Any], budget: str) -> Path:
     """Đưa `cfg["results_dir"]` vào thư mục riêng của budget (tại chỗ, tránh trộn kết quả).
 
-    Budget `B` (mặc định của plan) giữ nguyên `results/`. Budget `A` cũng giữ nguyên vì stage
-    forecasting không đổi (A chỉ khác ở tune MOMS, Spec §12.1). Mọi budget khác (ví dụ `smoke`)
-    ghi vào `results/{budget}/`, nên `DONE` của smoke không làm run thật bị bỏ qua.
+    Mọi budget (`A`, `B`, `smoke`) ghi vào `results/{budget}/` (row #13 của
+    `docs/plan-spec-conflicts.md`): marker `DONE` của stage, `progress.log`, `forecast/`, `tune/`,
+    `sched/`, `report/` và `benchmark.json` của một budget không bao giờ bị budget khác đọc lại hay
+    bỏ qua. `WA_RESULTS_DIR` (nếu có) là gốc thay cho `results/`. Cache thì khác, xem
+    `scope_cache_to_budget`.
 
     Args:
         cfg: Cấu hình sửa được (từ `load_config`); khoá `results_dir` được cập nhật.
@@ -92,8 +94,7 @@ def scope_results_to_budget(cfg: dict[str, Any], budget: str) -> Path:
     Returns:
         `results_dir` mới (Path tuyệt đối).
     """
-    if budget not in ("A", "B"):
-        cfg["results_dir"] = Path(cfg["results_dir"]) / budget
+    cfg["results_dir"] = Path(cfg["results_dir"]) / budget
     return Path(cfg["results_dir"])
 
 

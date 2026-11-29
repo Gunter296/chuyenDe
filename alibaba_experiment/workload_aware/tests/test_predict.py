@@ -350,10 +350,10 @@ def test_smoke_budget_does_not_share_results(env: dict, tmp_path: Path) -> None:
     smoke["cache_dir"], smoke["n_bins"] = base["cache_dir"], base["n_bins"]
     full = dict(base)
     mod.apply_budget(full, "B")
-    assert full["results_dir"] == tmp_path
+    assert full["results_dir"] == tmp_path / "B"  # mỗi budget một thư mục (row #13)
     p_smoke = train_and_predict("naive", 0, smoke)
     assert (p_smoke.parent / "DONE").exists()
-    run_b = tmp_path / "forecast" / "naive" / "seed0"
+    run_b = tmp_path / "B" / "forecast" / "naive" / "seed0"
     assert not (run_b / "DONE").exists()  # DONE của smoke không làm run B bị bỏ qua
     p_b = train_and_predict("naive", 0, full)
     assert p_b != p_smoke and (run_b / "DONE").exists()

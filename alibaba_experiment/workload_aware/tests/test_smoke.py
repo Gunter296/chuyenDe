@@ -103,7 +103,7 @@ def test_smoke_scope_separates_cache_and_results(
         cfg = load_config()
         apply_budget_scope(cfg, budget)
         assert cfg["cache_dir"] == paths["cache"].resolve()
-        assert cfg["results_dir"] == paths["results"].resolve()
+        assert cfg["results_dir"] == paths["results"].resolve() / budget  # row #13
         assert cfg["n_bins"] == 2304 and cfg["n_machines"] == 200
     cfg = load_config()
     apply_budget_scope(cfg, "smoke")
@@ -122,6 +122,29 @@ def test_smoke_scope_separates_cache_and_results(
     assert load_config()["n_bins"] == 2304
     with pytest.raises(ValueError):
         apply_budget_scope(load_config(), "Z")
+
+
+def test_budgets_a_b_have_separate_results(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A và B ghi kết quả vào `results/A` và `results/B`, dùng chung cache (row #13, Spec §12)."""
+    from wa.sim.experiments import RunSpec, run_dir
+
+    paths = _env(monkeypatch, tmp_path)
+    cfgs = {}
+    for budget in ("A", "B"):
+        cfgs[budget] = load_config()
+        apply_budget_scope(cfgs[budget], budget)
+        assert cfgs[budget]["results_dir"] == paths["results"].resolve() / budget
+        assert cfgs[budget]["cache_dir"] == paths["cache"].resolve()  # cache dùng chung
+    res_a, res_b = cfgs["A"]["results_dir"], cfgs["B"]["results_dir"]
+    assert res_a != res_b
+    tune = RunSpec("tune", "moms", "gnn_gru", (0.5, 0.3, 0.2), 0.5, "joint", 40, 80, None, 0, "cal")
+    main = RunSpec("main", "moms", "gnn_gru", None, None, "joint", 40, 80, None, 0, "test")
+    a_paths = [stage_dir(cfgs["A"], s) for s in ("00", "03", "04", "05", "06")]
+    a_paths += [run_dir(tune, cfgs["A"]), run_dir(main, cfgs["A"])]
+    for p in a_paths:
+        assert p.is_relative_to(res_a) and not p.is_relative_to(res_b), p
+    # Stage cache (01-02) vẫn dùng chung giữa A và B.
+    assert stage_dir(cfgs["A"], "01") == stage_dir(cfgs["B"], "01")
 
 
 def test_scope_cache_does_not_mutate_other_budgets() -> None:
@@ -156,6 +179,30 @@ def test_run_all_stage_selection() -> None:
         ra.select_stages("01", "02")
     with pytest.raises(Exception, match="Stage không hợp lệ"):
         ra.parse_stage("9")
+
+
+def test_rerun_stage_04_invalidates_05_06(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Stage 04 chạy lại (selected.json có thể đổi) thì xoá DONE của 05 và 06 (H1 scenario 3)."""
+    ra = _load_run_all()
+    _env(monkeypatch, tmp_path)
+    cfg = load_config()
+    apply_budget_scope(cfg, "A")
+    for st in ("04", "05", "06"):
+        ra.mark_stage_done(stage_dir(cfg, st))
+
+    class _Done:
+        returncode = 0
+
+    monkeypatch.setattr(ra.subprocess, "run", lambda *a, **k: _Done())
+    ra.run_stage("04", "A", cfg, ["04"], force=True)  # như `--only 04`
+    assert ra.stage_marker(stage_dir(cfg, "04")).exists()
+    assert not ra.stage_marker(stage_dir(cfg, "05")).exists()
+    assert not ra.stage_marker(stage_dir(cfg, "06")).exists()
+    # Stage 04 bị bỏ qua (DONE) thì không đụng tới 05/06.
+    for st in ("05", "06"):
+        ra.mark_stage_done(stage_dir(cfg, st))
+    ra.run_stage("04", "A", cfg, ["04"], force=False)
+    assert ra.stage_marker(stage_dir(cfg, "05")).exists()
 
 
 def test_smoke_end_to_end(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
