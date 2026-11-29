@@ -13,6 +13,7 @@ n_machines: 200
 machine_seed: 0
 min_coverage: 0.95
 cpu_cores: 96
+n_task_types: 12  # spec §4.2: task_type nhận giá trị 1..12 (one-hot)
 theta_cpu: 80
 theta_mem: 95
 theta_metric: [80, 90]

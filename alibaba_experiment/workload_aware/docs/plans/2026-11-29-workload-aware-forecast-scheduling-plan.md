@@ -364,7 +364,7 @@ workload_aware/
       - `y_k[block, M, 2]`: giá trị % gốc
     - Các block chỉ chứa origin hợp lệ; block cuối có thể ngắn hơn.
 
-- [ ] **Step 1: Viết test** (fixture tổng hợp: 3 machine, 2 container, 4 instance)
+- [x] **Step 1: Viết test** (fixture tổng hợp: 3 machine, 2 container, 4 instance)
   - `test_no_future_instance`
   - `test_forbidden_features`: tên feature của instagg/task không chứa `cpu_avg`, `mem_avg`, `cpu_max`, `mem_max`, `end`.
   - `test_running_included`: start < 300(k+1) < end → `n_run ≥ 1`.
@@ -373,10 +373,10 @@ workload_aware/
   - `test_machine_order_stable`
   - `test_valid_origins_bounds`: `valid_origins((0, 1612), 12, 6)` bắt đầu ở 11, kết thúc ở 1605.
   - `test_block_valid_mask`: mask = 0 tại $y_k$ → `valid = 0`.
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3:** Implement. Script 02 precompute đủ 4 edge_set với k ∈ [0, 2304).
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): hetero snapshots and block dataset`.
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3:** Implement. Script 02 precompute đủ 4 edge_set với k ∈ [0, 2304).
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): hetero snapshots and block dataset`.
 
 ### Task 5: Baseline, trainer, masked loss
 
