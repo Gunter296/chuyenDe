@@ -540,7 +540,7 @@ workload_aware/
     - `gauss_params() -> tuple[np.ndarray, np.ndarray]`
   - `NoisyProvider(base: ForecastProvider, kappa: float, ar1: float, rmse_h: np.ndarray, seed: int)`: cộng nhiễu AR(1) theo §6.5.
 
-- [ ] **Step 1: Viết test** (số tính tay)
+- [x] **Step 1: Viết test** (số tính tay)
   - `test_or_joint_vs_max`: `a = [[78, 70, 70]]`, `eps = [[3, 0, 0], [0, 0, 11], [0, 0, 0]]`, θ = 80 → joint = 2/3, max_h = 1/3.
   - `test_or_perfect`: eps = 0 → OR = 1[∃h: a > 80].
   - `test_gaussian_sign`: a > θ → OR > 0,5; μ_h > 0 làm OR tăng.
@@ -549,10 +549,10 @@ workload_aware/
   - `test_numba_matches_ref`: 100 bộ input ngẫu nhiên, sai lệch < 1e-12.
   - `test_provider_uses_k_minus_1`
   - `test_perfect_b`
-- [ ] **Step 2:** Chạy test. Kỳ vọng FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
-- [ ] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): MOMS objectives and forecast provider`.
+- [x] **Step 2:** Chạy test. Kỳ vọng FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Chạy test và ruff. Kỳ vọng PASS.
+- [x] **Step 5:** `engineering:code-review`, rồi commit `feat(wa): MOMS objectives and forecast provider`.
 
 ### Task 10: State, policy, simulator
 
