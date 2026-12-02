@@ -1,0 +1,15 @@
+{
+  "epochs": 20,
+  "tuned_on_validation": {
+    "mem": {
+      "SVR_C": 0.1,
+      "SVR_epsilon": 0.05,
+      "DTR_max_depth": 3
+    },
+    "cpu": {
+      "SVR_C": 10,
+      "SVR_epsilon": 0.05,
+      "DTR_max_depth": 5
+    }
+  }
+}

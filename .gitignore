@@ -1,0 +1,44 @@
+# Dữ liệu lớn (trace Alibaba, ~8 GB)
+data/
+*.csv.gz
+batch_*.csv
+container_*.csv
+machine_*.csv
+archive.zip
+
+# Cache / dữ liệu trung gian
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+cache/
+*.cache
+
+# Mảng số, checkpoint, model
+*.npy
+*.npz
+*.parquet
+*.feather
+*.pkl
+*.pickle
+*.h5
+*.hdf5
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+
+# Môi trường ảo, log
+.venv/
+venv/
+env/
+*.log
+
+# Hệ điều hành / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
