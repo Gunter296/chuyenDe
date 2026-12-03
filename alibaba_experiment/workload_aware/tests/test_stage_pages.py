@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -223,3 +224,111 @@ def test_stage03_sections_on_real_b_summary() -> None:
     text = "".join(sections_for("03", c, sp.StageStatus("done")))
     assert "rnn_paper" in text and "gnn_gru" in text and "seed" in text.lower()
     assert "<svg" in text
+
+
+# ---------------------------------------------------------- nội dung stage 00-02, 04-06 (Spec §5.3)
+
+
+def _write_json(path: Path, obj: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj), encoding="utf-8")
+
+
+def _text(stage: str, cfg: dict) -> str:
+    from wa.report.stage_sections import sections_for
+
+    return "".join(sections_for(stage, cfg, sp.StageStatus("done")))
+
+
+def test_stage00_page_shows_estimates_and_ram_warning(cfg: dict) -> None:
+    _write_json(
+        Path(cfg["results_dir"]) / "benchmark.json",
+        {
+            "env": {"python": "3.11", "torch": "2", "cuda_available": False, "gpu_name": None,
+                    "ram_total_gb": 16.0, "ram_free_gb": 2.0, "cpu_count": 12},
+            "bench": {"epoch_s": 30.0, "sim_run_s": 11.0},
+            "estimate": {"stage_s": {"03": 3600.0, "04": 1800.0, "05": 900.0, "total": 6300.0},
+                         "stage_worst_s": {"03": 7200.0, "04": 1800.0, "05": 900.0,
+                                           "total": 9900.0},
+                         "hours": 1.75, "hours_worst": 2.75},
+        },
+    )  # fmt: skip
+    text = _text("00", cfg)
+    assert "<svg" in text and "1.75" in text
+    assert "RAM" in text and "GPU" in text  # cảnh báo RAM trống thấp và thiếu GPU
+
+
+def test_stage01_page_shows_machines_and_splits(cfg: dict) -> None:
+    _write_json(Path(cfg["cache_dir"]) / "machines.json", ["m1", "m2", "m3"])
+    text = _text("01", cfg)
+    assert "3" in text and "fit" in text and "test" in text
+
+
+def test_stage02_page_counts_snapshots(cfg: dict) -> None:
+    d = Path(cfg["cache_dir"]) / "snapshots" / "full"
+    d.mkdir(parents=True)
+    for k in range(3):
+        (d / f"G_{k:04d}.pt").write_bytes(b"x" * 10)
+    text = _text("02", cfg)
+    assert "full" in text and "3" in text
+
+
+def _tune_files(cfg: dict) -> None:
+    tune = Path(cfg["results_dir"]) / "tune"
+    tune.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {"source": ["gnn_gru", "gnn_gru"], "w1": [0.0, 0.5], "w2": [0.0, 0.5], "w3": [1.0, 0.0],
+         "tau": [0.3, 0.5], "overload_80": [0.25, 0.20], "rejection": [0.06, 0.04],
+         "util_cpu": [59.7, 61.0], "pareto": [False, True]}
+    ).to_csv(tune / "pareto.csv", index=False)  # fmt: skip
+    _write_json(
+        tune / "selected.json",
+        {"gnn_gru": {"w": [0.5, 0.5, 0.0], "tau": 0.5, "overload_80": 0.2, "util_cpu": 61.0,
+                     "rejection": 0.04, "constraint_met": True}},
+    )  # fmt: skip
+    _write_json(
+        tune / "ll" / "ll" / "seed0" / "metrics.json",
+        {"overload_80": 0.26, "util_cpu": 62.7, "rejection": 0.0155},
+    )
+
+
+def test_stage04_page_has_scatter_and_selected(cfg: dict) -> None:
+    _tune_files(cfg)
+    text = _text("04", cfg)
+    assert "<svg" in text and "gnn_gru" in text and "0.5" in text
+    assert "Least-Loaded" in text
+
+
+def _sched_metrics(cfg: dict, policy: str, seed: int, overload: float) -> None:
+    d = Path(cfg["results_dir"]) / "sched" / "main" / policy / "N40_th80" / f"seed{seed}"
+    _write_json(
+        d / "metrics.json",
+        {"overload_80": overload, "overload_90": overload / 2, "overload_mem95": 0.3,
+         "util_cpu": 60.0, "imbalance": 12.0, "rejection": 0.02, "mean_wait": 0.2},
+    )  # fmt: skip
+
+
+def test_stage05_page_compares_to_least_loaded(cfg: dict) -> None:
+    for seed, (a, b) in enumerate([(0.10, 0.20), (0.12, 0.22)]):
+        _sched_metrics(cfg, "moms_gnn_gru", seed, a)
+        _sched_metrics(cfg, "ll", seed, b)
+    text = _text("05", cfg)
+    assert "moms_gnn_gru" in text and "Least-Loaded" in text and "<svg" in text
+    assert "-0.100" in text  # chênh lệch overload_80 so với ll: 0.11 - 0.21 = -0.10
+
+
+def test_stage06_links_report(cfg: dict) -> None:
+    rep = Path(cfg["results_dir"]) / "report"
+    rep.mkdir(parents=True)
+    (rep / "report.html").write_text("<html></html>", encoding="utf-8")
+    (rep / "summary.md").write_text("- Kết luận chính\n", encoding="utf-8")
+    text = _text("06", cfg)
+    assert 'href="../report/report.html"' in text and "Kết luận chính" in text
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_every_stage_renders_when_inputs_missing(cfg: dict, stage: str) -> None:
+    text = _text(stage, cfg)
+    assert isinstance(text, str) and "Traceback" not in text
+    path = sp.write_stage_page(stage, cfg, sp.StageStatus("pending"))
+    assert path.is_file()

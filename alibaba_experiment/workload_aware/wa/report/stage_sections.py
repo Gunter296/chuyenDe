@@ -13,8 +13,8 @@ from typing import Any
 
 import pandas as pd
 
-from wa.config import WA_ROOT
-from wa.report.stage_pages import NO_DATA, _esc, svg_bars, svg_lines
+from wa.config import WA_ROOT, split_bounds
+from wa.report.stage_pages import NO_DATA, _esc, svg_bars, svg_lines, svg_scatter
 
 _CHANNEL = {0: "CPU", 1: "MEM"}
 _RATIO_MIN = 2.0  # |gap| / std seed của model tham chiếu < 2 thì 1 seed có thể kết luận sai
@@ -221,8 +221,260 @@ def stage03_sections(cfg: dict[str, Any]) -> list[str]:
     return parts
 
 
+# ------------------------------------------------------------------------------ bảng và tiện ích
+
+
+def _table(headers: list[str], rows: list[list[str]]) -> str:
+    head = "".join(f"<th>{_esc(h)}</th>" for h in headers)
+    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+    return f"<table><tr>{head}</tr>{body}</table>"
+
+
+def _hours(seconds: float) -> float:
+    return float(seconds) / 3600.0
+
+
+# ------------------------------------------------------------------------------ stage 00-02
+
+
+def stage00_sections(cfg: dict[str, Any]) -> list[str]:
+    """Môi trường, cảnh báo và thời gian ước lượng từ `benchmark.json`."""
+    bm = _read_json(Path(cfg["results_dir"]) / "benchmark.json")
+    if not isinstance(bm, dict):
+        return ["<h2>Benchmark</h2>" + NO_DATA]
+    env, est, bench = bm.get("env") or {}, bm.get("estimate"), bm.get("bench")
+    parts = []
+    warn = []
+    min_ram = float(cfg.get("benchmark", {}).get("min_free_ram_gb", 8))
+    if env.get("ram_free_gb") is not None and float(env["ram_free_gb"]) < min_ram:
+        warn.append(f"RAM trống {env['ram_free_gb']} GB, thấp hơn khuyến nghị {min_ram:g} GB.")
+    if not env.get("cuda_available", True):
+        warn.append("Không có GPU CUDA: train chạy CPU, rất chậm.")
+    if warn:
+        parts.append('<p class="err">' + "<br>".join(_esc(w) for w in warn) + "</p>")
+    parts.append(
+        "<h2>Môi trường</h2>"
+        + _table(["Mục", "Giá trị"], [[_esc(k), _esc(v)] for k, v in env.items()])
+    )
+    if est:
+        stages = [k for k in ("03", "04", "05") if k in est.get("stage_s", {})]
+        typ = [(f"Stage {k}", _hours(est["stage_s"][k]), None) for k in stages]
+        worst = [(f"Stage {k}", _hours(est["stage_worst_s"][k]), None) for k in stages]
+        parts.append(
+            f"<h2>Thời gian ước lượng</h2><p>Thường gặp {est['hours']:.2f} giờ, "
+            f"xấu nhất {est['hours_worst']:.2f} giờ (stage 03-05).</p>"
+            + svg_bars(typ, title="Ước lượng thường gặp (giờ)")
+            + svg_bars(worst, title="Ước lượng xấu nhất (giờ)")
+        )
+    else:
+        parts.append("<p class='note'>Chưa benchmark (thiếu cache); chạy lại sau stage 02.</p>")
+    if isinstance(bench, dict):
+        parts.append(
+            "<h2>Số đo benchmark</h2>"
+            + _table(["Mục", "Giá trị"], [[_esc(k), _esc(_fmt(v, 2))] for k, v in bench.items()])
+        )
+    return parts
+
+
+def stage01_sections(cfg: dict[str, Any]) -> list[str]:
+    """Số máy, số bin và các đoạn split fit/val/cal/test."""
+    machines = _read_json(Path(cfg["cache_dir"]) / "machines.json")
+    n_bins = int(cfg["n_bins"])
+    head = f"<p>Số bin: <b>{n_bins}</b> (mỗi bin {int(cfg['bin_s'])} s). "
+    head += (
+        f"Số machine: <b>{len(machines)}</b>.</p>"
+        if isinstance(machines, list)
+        else "Số machine: chưa có dữ liệu.</p>"
+    )
+    rows = [
+        [_esc(name), str(a), str(b), str(b - a), f"{100 * (b - a) / n_bins:.1f}%"]
+        for name, (a, b) in split_bounds(n_bins).items()
+    ]
+    return [
+        "<h2>Dữ liệu đã dựng cache</h2>" + head,
+        "<h2>Chia đoạn thời gian</h2>"
+        + _table(["Đoạn", "Bin đầu", "Bin cuối", "Số bin", "Tỉ lệ"], rows),
+    ]
+
+
+def stage02_sections(cfg: dict[str, Any]) -> list[str]:
+    """Số snapshot và dung lượng theo `edge_set`."""
+    snap = Path(cfg["cache_dir"]) / "snapshots"
+    rows, bars = [], []
+    for d in sorted(p for p in snap.glob("*") if p.is_dir()):
+        files = list(d.glob("G_*.pt"))
+        size = sum(f.stat().st_size for f in files)
+        rows.append([_esc(d.name), str(len(files)), str(cfg["n_bins"]), f"{size / 2**20:.1f} MB"])
+        bars.append((d.name, float(len(files)), None))
+    if not rows:
+        return ["<h2>Snapshot</h2>" + NO_DATA]
+    return [
+        "<h2>Snapshot theo edge_set</h2>"
+        + _table(["edge_set", "Số snapshot", "Cần có", "Dung lượng"], rows)
+        + svg_bars(bars, title="Số snapshot theo edge_set")
+    ]
+
+
+# ------------------------------------------------------------------------------ stage 04-06
+
+
+def _mean_metrics(paths: list[Path], keys: list[str]) -> dict[str, tuple[float, float]]:
+    """Mean và std (ddof = 0) của các metric qua các file `metrics.json`."""
+    data = [d for d in (_read_json(p) for p in paths) if isinstance(d, dict)]
+    out: dict[str, tuple[float, float]] = {}
+    for k in keys:
+        vals = [float(d[k]) for d in data if d.get(k) is not None]
+        if vals:
+            m = sum(vals) / len(vals)
+            out[k] = (m, math.sqrt(sum((v - m) ** 2 for v in vals) / len(vals)))
+    return out
+
+
+def stage04_sections(cfg: dict[str, Any]) -> list[str]:
+    """Pareto của lưới (w, τ), trọng số được chọn và so với Least-Loaded."""
+    tune = Path(cfg["results_dir"]) / "tune"
+    parts = []
+    pareto = tune / "pareto.csv"
+    if pareto.is_file():
+        df = pd.read_csv(pareto)
+        pts = [
+            (
+                float(r.util_cpu),
+                float(r.overload_80),
+                f"{r.source} w=({r.w1:g}, {r.w2:g}, {r.w3:g}) τ={r.tau:g}: "
+                f"overload_80={r.overload_80:.4f}, util_cpu={r.util_cpu:.2f}, "
+                f"rejection={r.rejection:.4f}",
+                bool(r.pareto),
+            )
+            for r in df.itertuples()
+        ]
+        parts.append(
+            "<h2>Pareto của lưới (w, τ)</h2>"
+            + svg_scatter(pts, title="overload_80 theo util_cpu (điểm đỏ: Pareto)",
+                          x_label="util_cpu (%)", y_label="overload_80")
+        )  # fmt: skip
+    else:
+        parts.append("<h2>Pareto của lưới (w, τ)</h2>" + NO_DATA)
+    sel = _read_json(tune / "selected.json")
+    rows: list[list[str]] = []
+    if isinstance(sel, dict):
+        for src, v in sel.items():
+            w = ", ".join(f"{x:g}" for x in v.get("w", []))
+            rows.append(
+                [_esc(src), f"({w})", _fmt(v.get("tau"), 2), _fmt(v.get("overload_80"), 4),
+                 _fmt(v.get("util_cpu"), 2), _fmt(v.get("rejection"), 4),
+                 "đạt" if v.get("constraint_met") else "không đạt"]
+            )  # fmt: skip
+    ll = _mean_metrics(
+        sorted(tune.glob("ll/*/seed*/metrics.json")), ["overload_80", "util_cpu", "rejection"]
+    )
+    if ll:
+        rows.append(
+            ["Least-Loaded (baseline)", "-", "-", _fmt(ll["overload_80"][0], 4),
+             _fmt(ll["util_cpu"][0], 2), _fmt(ll["rejection"][0], 4), "-"]
+        )  # fmt: skip
+    parts.append(
+        "<h2>Trọng số được chọn</h2>"
+        + (
+            _table(
+                ["Nguồn dự báo", "w", "τ", "overload_80", "util_cpu", "rejection", "ràng buộc"],
+                rows,
+            )
+            if rows
+            else NO_DATA
+        )
+    )
+    return parts
+
+
+_SCHED_METRICS = [
+    "overload_80",
+    "overload_90",
+    "overload_mem95",
+    "util_cpu",
+    "imbalance",
+    "rejection",
+    "mean_wait",
+]
+
+
+def stage05_sections(cfg: dict[str, Any]) -> list[str]:
+    """Metric theo policy (mean ± std qua seed) và chênh lệch so với Least-Loaded."""
+    sched = Path(cfg["results_dir"]) / "sched"
+    pol: dict[str, dict[str, tuple[float, float]]] = {}
+    for d in sorted(p for p in (sched / "main").glob("*") if p.is_dir()):
+        paths = sorted(d.glob("*/seed*/metrics.json"))
+        if paths:
+            pol[d.name] = _mean_metrics(paths, _SCHED_METRICS)
+    counts = {
+        e.name: len(list(e.glob("*/*/seed*/metrics.json")))
+        for e in sorted(sched.glob("*"))
+        if e.is_dir()
+    }
+    parts = []
+    if not pol:
+        parts.append("<h2>Policy so với Least-Loaded</h2>" + NO_DATA)
+    else:
+        base = pol.get("ll", {})
+        rows = []
+        for name, m in pol.items():
+            cells = [_esc("Least-Loaded (ll)" if name == "ll" else name)]
+            for k in _SCHED_METRICS:
+                if k not in m:
+                    cells.append("-")
+                    continue
+                txt = f"{m[k][0]:.3f} ± {m[k][1]:.3f}"
+                if name != "ll" and k in base:
+                    txt += f" ({m[k][0] - base[k][0]:+.3f})"
+                cells.append(txt)
+            rows.append(cells)
+        bars = [
+            (n, m["overload_80"][0], m["overload_80"][1])
+            for n, m in pol.items()
+            if "overload_80" in m
+        ]
+        parts.append(
+            "<h2>Policy so với Least-Loaded (thí nghiệm chính)</h2>"
+            + svg_bars(bars, title="overload_80 theo policy (mean ± std qua seed)")
+            + _table(["Policy", *_SCHED_METRICS], rows)
+            + '<p class="note">Trong ngoặc: chênh lệch trung bình so với Least-Loaded (âm là '
+            "tốt hơn với overload, rejection, imbalance, mean_wait). Kiểm định ý nghĩa bằng "
+            "bootstrap nằm ở report stage 06.</p>"
+        )
+    if counts:
+        parts.append(
+            "<h2>Số run đã xong theo nhóm</h2>"
+            + _table(["Nhóm", "Số run"], [[_esc(k), str(v)] for k, v in counts.items()])
+        )
+    return parts
+
+
+def stage06_sections(cfg: dict[str, Any]) -> list[str]:
+    """Liên kết tới report và các kết luận chính trong `summary.md`."""
+    rep = Path(cfg["results_dir"]) / "report"
+    parts = []
+    if (rep / "report.html").is_file():
+        parts.append('<h2>Report</h2><p><a href="../report/report.html">Mở report.html</a></p>')
+    else:
+        parts.append("<h2>Report</h2>" + NO_DATA)
+    summary = rep / "summary.md"
+    if summary.is_file():
+        parts.append(
+            "<h2>Kết luận chính</h2><pre>" + _esc(summary.read_text(encoding="utf-8")) + "</pre>"
+        )
+    return parts
+
+
 def sections_for(stage: str, cfg: dict[str, Any], status: Any) -> list[str]:
-    """Danh sách HTML các phần riêng của trang `stage` (rỗng nếu stage chưa có nội dung riêng)."""
-    if stage == "03":
-        return stage03_sections(cfg)
-    return []
+    """Danh sách HTML các phần riêng của trang `stage` (rỗng nếu `stage` không hợp lệ)."""
+    builders = {
+        "00": stage00_sections,
+        "01": stage01_sections,
+        "02": stage02_sections,
+        "03": stage03_sections,
+        "04": stage04_sections,
+        "05": stage05_sections,
+        "06": stage06_sections,
+    }
+    build = builders.get(stage)
+    return build(cfg) if build else []
