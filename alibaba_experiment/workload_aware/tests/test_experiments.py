@@ -263,3 +263,113 @@ def test_matrix_rejects_n_above_pool() -> None:
     cfg["budget"]["smoke"]["N"] = 50
     with pytest.raises(ValueError, match="tune"):
         tune_matrix("smoke", cfg)
+
+
+# ---------------------------------------------- dừng sạch ở ranh giới spec (Spec §5.1)
+
+
+def _fake_pool_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ran: list[int], after=None):
+    """Chạy `run_specs` đồng bộ trong tiến trình hiện tại: thay pool và `run_spec` bằng bản giả."""
+    import concurrent.futures as cf
+
+    cfg = load_config()
+    cfg["results_dir"] = tmp_path
+    cfg["sim"]["max_workers"] = 1
+    monkeypatch.setattr(ex.cf, "ProcessPoolExecutor", cf.ThreadPoolExecutor)
+
+    def fake_run_spec(spec, cfg_):
+        d = ex.run_dir(spec, cfg_)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / DONE_NAME).write_text("ok")
+        (d / ex.SPEC_META).write_text(json.dumps({"hash": ex.spec_hash(spec)}))
+        ran.append(spec.seed)
+        if after is not None:
+            after(spec)
+
+    monkeypatch.setattr(ex, "run_spec", fake_run_spec)
+    specs = [
+        RunSpec("tune", "ll", None, None, None, "joint", 5, 80.0, None, s, "cal") for s in range(4)
+    ]
+    return cfg, specs
+
+
+def test_run_specs_stops_submitting_after_max_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wa.stop import StopCondition
+
+    ran: list[int] = []
+    cfg, specs = _fake_pool_env(tmp_path, monkeypatch, ran)
+    done, stopped = ex.run_specs_ex(specs, cfg, "tune", StopCondition(max_runs=2))
+    assert (done, stopped) == (2, True) and ran == [0, 1]
+    assert [ex.run_is_current(s, cfg) for s in specs] == [True, True, False, False]
+
+
+def test_run_specs_without_stop_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[int] = []
+    cfg, specs = _fake_pool_env(tmp_path, monkeypatch, ran)
+    assert ex.run_specs_ex(specs, cfg, "tune") == (4, False)
+    assert ex.run_specs(specs, cfg, "tune") == 0  # đã xong hết: không chạy thêm
+    assert ran == [0, 1, 2, 3]
+
+
+def test_run_specs_stop_file_stops_between_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wa.stop import StopCondition
+
+    stop_file = tmp_path / "STOP"
+    ran: list[int] = []
+    cfg, specs = _fake_pool_env(
+        tmp_path, monkeypatch, ran, after=lambda s: stop_file.write_text("")
+    )
+    done, stopped = ex.run_specs_ex(specs, cfg, "tune", StopCondition(stop_file=stop_file))
+    assert stopped and done == 1 and ran == [0]
+
+
+def test_run_specs_zero_runs_when_stop_already_active(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wa.stop import StopCondition
+
+    ran: list[int] = []
+    cfg, specs = _fake_pool_env(tmp_path, monkeypatch, ran)
+    assert ex.run_specs_ex(specs, cfg, "tune", StopCondition(max_runs=0)) == (0, True)
+    assert ran == []
+
+
+def _script(name: str, tmp_path: Path, *args: str):
+    import os
+    import subprocess
+    import sys
+
+    env = {
+        **os.environ,
+        "WA_CACHE_DIR": str(tmp_path / "cache"),
+        "WA_RESULTS_DIR": str(tmp_path / "results"),
+        "PYTHONUTF8": "1",
+    }
+    script = Path(__file__).resolve().parents[1] / "scripts" / name
+    return subprocess.run(
+        [sys.executable, str(script), "--budget", "smoke", *args],
+        env=env, capture_output=True, text=True, encoding="utf-8", check=False,
+    )  # fmt: skip
+
+
+def test_tune_script_exit_75_skips_select_weights(tmp_path: Path) -> None:
+    proc = _script("04_tune_moms.py", tmp_path, "--max-runs", "0")
+    assert proc.returncode == 75, proc.stdout[-1500:] + proc.stderr[-1500:]
+    assert not list((tmp_path / "results").rglob("selected.json"))
+    assert "dừng chủ động" in (tmp_path / "results" / "smoke" / "progress.log").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_sched_script_exit_75_when_stopped(tmp_path: Path) -> None:
+    sel = tmp_path / "results" / "smoke" / "tune" / "selected.json"
+    sel.parent.mkdir(parents=True)
+    full = {s: {"w": [0.25, 0.5, 0.25], "tau": 0.5} for s in SOURCES}
+    full["gnn_gru_or_imb"] = {"w": [0.5, 0.5, 0.0], "tau": 0.5}
+    sel.write_text(json.dumps(full), encoding="utf-8")
+    proc = _script("05_run_sched.py", tmp_path, "--max-runs", "0")
+    assert proc.returncode == 75, proc.stdout[-1500:] + proc.stderr[-1500:]

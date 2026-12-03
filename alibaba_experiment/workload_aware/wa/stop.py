@@ -7,11 +7,17 @@ biệt với lỗi.
 
 from __future__ import annotations
 
+import argparse
+import logging
 import signal
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
+from typing import NoReturn
+
+logger = logging.getLogger(__name__)
 
 EXIT_STOPPED = 75  # EX_TEMPFAIL: dừng chủ động, chạy lại đúng lệnh cũ để tiếp tục
 
@@ -80,3 +86,37 @@ def install_sigint(stop: StopCondition) -> None:
         stop.interrupted = True
 
     signal.signal(signal.SIGINT, handler)
+
+
+def add_stop_args(ap: argparse.ArgumentParser) -> None:
+    """Thêm cờ chia lượt `--time-limit`, `--max-runs`, `--stop-file` vào parser của một stage."""
+    ap.add_argument("--time-limit", type=float, default=None, help="dừng sạch sau ngần này giây")
+    ap.add_argument("--max-runs", type=int, default=None, help="chỉ chạy tối đa N run mới")
+    ap.add_argument("--stop-file", type=Path, default=None, help="tồn tại file này thì dừng sạch")
+
+
+def stop_from_args(args: argparse.Namespace, results_dir: Path) -> StopCondition:
+    """Dựng `StopCondition` từ cờ của `add_stop_args` và cài xử lý Ctrl+C.
+
+    File STOP mặc định là `results_dir/STOP` (đã scope theo budget).
+    """
+    stop_file = args.stop_file or Path(results_dir) / "STOP"
+    stop = StopCondition.from_args(stop_file, args.time_limit, args.max_runs)
+    install_sigint(stop)
+    return stop
+
+
+def note_stopped(
+    results_dir: Path, tag: str, done: int, total: int, stop: StopCondition
+) -> NoReturn:
+    """Ghi dòng "dừng chủ động" vào log và `progress.log` rồi thoát với `EXIT_STOPPED`."""
+    msg = (
+        f"[{tag}] dừng chủ động: {done}/{total} run xong, còn {total - done} ({stop.reason()}); "
+        "chạy lại đúng lệnh cũ để tiếp tục"
+    )
+    logger.info(msg)
+    path = Path(results_dir) / "progress.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+    sys.exit(EXIT_STOPPED)

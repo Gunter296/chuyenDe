@@ -72,3 +72,32 @@ def test_sigint_sets_interrupted_once() -> None:
             handler(signal.SIGINT, None)  # lần 2: ngắt cứng
     finally:
         signal.signal(signal.SIGINT, old)
+
+
+# ---------------------------------------------- cờ dòng lệnh dùng chung cho script stage
+
+
+def test_add_stop_args_and_stop_from_args(tmp_path: Path) -> None:
+    import argparse
+
+    from wa.stop import add_stop_args, stop_from_args
+
+    ap = argparse.ArgumentParser()
+    add_stop_args(ap)
+    args = ap.parse_args(["--time-limit", "30", "--max-runs", "4"])
+    stop = stop_from_args(args, tmp_path)
+    assert stop.max_runs == 4 and stop.deadline is not None
+    assert stop.stop_file == tmp_path / "STOP"  # mặc định: results/<budget>/STOP
+    custom = stop_from_args(ap.parse_args(["--stop-file", str(tmp_path / "X")]), tmp_path)
+    assert custom.stop_file == tmp_path / "X"
+
+
+def test_note_stopped_writes_progress_and_exits_75(tmp_path: Path) -> None:
+    from wa.stop import note_stopped
+
+    stop = StopCondition(max_runs=0)
+    with pytest.raises(SystemExit) as exc:
+        note_stopped(tmp_path, "tune", 3, 10, stop)
+    assert exc.value.code == EXIT_STOPPED
+    log = (tmp_path / "progress.log").read_text(encoding="utf-8")
+    assert "[tune]" in log and "3/10" in log and "còn 7" in log

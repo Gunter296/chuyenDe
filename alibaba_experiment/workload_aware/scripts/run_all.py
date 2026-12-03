@@ -45,7 +45,7 @@ STAGES: dict[str, str] = {
 # phải chạy lại (H1 scenario 3); 05 có run mới nên report 06 phải dựng lại.
 INVALIDATES: dict[str, tuple[str, ...]] = {"04": ("05", "06"), "05": ("06",)}
 # Stage nhận cờ chia lượt (`--time-limit`, `--max-runs`, `--stop-file`).
-STOPPABLE: tuple[str, ...] = ("03",)
+STOPPABLE: tuple[str, ...] = ("03", "04", "05")
 _INTERRUPTED = {"hit": False}  # đặt khi run_all nhận Ctrl+C (stage con tự dừng sạch)
 PAGE_REFRESH_S = 15  # chu kỳ dựng lại trang HTML khi stage đang chạy
 

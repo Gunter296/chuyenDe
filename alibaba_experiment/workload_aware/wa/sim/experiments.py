@@ -12,11 +12,13 @@ Full Oracle); spec §12.1 ghi nhầm 11. Do đó: chính 10 x 10 = 100, robustne
 from __future__ import annotations
 
 import concurrent.futures as cf
+import contextlib
 import gc
 import hashlib
 import json
 import logging
 import os
+import signal
 import tempfile
 import time
 import traceback
@@ -631,19 +633,35 @@ def n_workers(cfg: dict[str, Any]) -> int:
     return max(1, min(int(cfg["sim"]["max_workers"]), (os.cpu_count() or 2) - 1))
 
 
-def run_specs(specs: list[RunSpec], cfg: dict[str, Any], tag: str) -> int:
-    """Chạy các spec còn thiếu song song và ghi tiến độ/ETA vào `results/progress.log`.
+def _ignore_sigint() -> None:
+    """Worker bỏ qua Ctrl+C: tiến trình cha quyết định dừng sạch và chờ spec đang chạy xong."""
+    # ValueError: không phải main thread (test dùng ThreadPoolExecutor)
+    with contextlib.suppress(ValueError):
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
 
-    Spec đã `DONE` bị lọc ở tiến trình cha (không tốn spawn). Phải gọi dưới
-    `if __name__ == "__main__":` (Windows spawn).
+
+def run_specs_ex(
+    specs: list[RunSpec], cfg: dict[str, Any], tag: str, stop: Any | None = None
+) -> tuple[int, bool]:
+    """Chạy các spec còn thiếu song song, dừng sạch ở ranh giới spec khi `stop` kích hoạt.
+
+    Spec đã `DONE` bị lọc ở tiến trình cha (không tốn spawn). Mỗi lần nộp spec mới, hàm kiểm
+    `stop.should_stop()` rồi gọi `stop.note_run()` (tính lúc nộp, nên `--max-runs N` chạy đúng N
+    spec mới). Khi dừng thì không nộp thêm, chờ các spec đang chạy xong. Tiến độ/ETA ghi vào
+    `results/progress.log`. Phải gọi dưới `if __name__ == "__main__":` (Windows spawn).
 
     Args:
         specs: Ma trận spec.
         cfg: Cấu hình đầy đủ.
         tag: Nhãn stage (`tune`, `sched`) cho dòng log.
+        stop: Đối tượng có `should_stop()` và `note_run()` (`wa.stop.StopCondition`); None là
+            chạy hết.
 
     Returns:
-        Số spec đã chạy trong lần gọi này.
+        `(số spec đã chạy trong lần gọi này, còn spec chưa chạy vì dừng sớm)`.
+
+    Raises:
+        Exception: Lỗi của một spec (fail fast: huỷ spec chưa chạy, ghi spec và traceback).
     """
     pending = [s for s in specs if not run_is_current(s, cfg)]
     total, t0 = len(pending), time.time()
@@ -658,21 +676,51 @@ def run_specs(specs: list[RunSpec], cfg: dict[str, Any], tag: str) -> int:
 
     note(f"{len(specs) - total}/{len(specs)} spec đã DONE, còn {total}")
     if not pending:
-        return 0
-    with cf.ProcessPoolExecutor(max_workers=n_workers(cfg)) as pool:
-        futs = {pool.submit(_worker, s, cfg): s for s in pending}
-        for i, fut in enumerate(cf.as_completed(futs), 1):
-            try:
-                fut.result()
-            except BaseException as exc:
-                # Fail fast: huỷ các spec chưa chạy, ghi spec lỗi + traceback rồi ném lại.
-                pool.shutdown(wait=False, cancel_futures=True)
-                tb = "".join(traceback.format_exception(exc))
-                note(f"FAILED {futs[fut]!r}\n{tb}")
-                raise
-            el = time.time() - t0
-            note(f"{i}/{total} xong (đã {el:.0f} s, ETA {el / i * (total - i):.0f} s)")
-    return total
+        return 0, False
+    todo = iter(pending)
+    inflight: dict[cf.Future, RunSpec] = {}
+    finished, stopped = 0, False
+    with cf.ProcessPoolExecutor(max_workers=n_workers(cfg), initializer=_ignore_sigint) as pool:
+
+        def submit_next() -> bool:
+            nonlocal stopped
+            if stop is not None and stop.should_stop():
+                stopped = True
+                return False
+            spec = next(todo, None)
+            if spec is None:
+                return False
+            inflight[pool.submit(_worker, spec, cfg)] = spec
+            if stop is not None:
+                stop.note_run()
+            return True
+
+        for _ in range(n_workers(cfg)):
+            if not submit_next():
+                break
+        while inflight:
+            done, _ = cf.wait(inflight, return_when=cf.FIRST_COMPLETED)
+            for fut in done:
+                spec = inflight.pop(fut)
+                try:
+                    fut.result()
+                except BaseException as exc:
+                    # Fail fast: huỷ các spec chưa chạy, ghi spec lỗi + traceback rồi ném lại.
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    tb = "".join(traceback.format_exception(exc))
+                    note(f"FAILED {spec!r}\n{tb}")
+                    raise
+                finished += 1
+                el = time.time() - t0
+                eta = el / finished * (total - finished)
+                note(f"{finished}/{total} xong (đã {el:.0f} s, ETA {eta:.0f} s)")
+                submit_next()
+    return finished, stopped or finished < total
+
+
+def run_specs(specs: list[RunSpec], cfg: dict[str, Any], tag: str, stop: Any | None = None) -> int:
+    """Như `run_specs_ex` nhưng chỉ trả số spec đã chạy trong lần gọi này."""
+    return run_specs_ex(specs, cfg, tag, stop)[0]
 
 
 # ------------------------------------------------------------------------------ tổng hợp tune

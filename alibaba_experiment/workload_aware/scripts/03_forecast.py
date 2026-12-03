@@ -23,7 +23,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from wa.config import apply_budget_scope, load_config  # noqa: E402
 from wa.eval.forecast_summary import build_latency, build_summary  # noqa: E402
 from wa.runner import setup_logging  # noqa: E402
-from wa.stop import EXIT_STOPPED, StopCondition, StopRequested, install_sigint  # noqa: E402
+from wa.stop import (  # noqa: E402
+    StopCondition,
+    StopRequested,
+    add_stop_args,
+    note_stopped,
+    stop_from_args,
+)
 from wa.train.predict import MODEL_REGISTRY, seeds_for, train_and_predict  # noqa: E402
 
 logger = logging.getLogger("forecast")
@@ -96,29 +102,18 @@ def main() -> None:
     )
     ap.add_argument("--summary-only", action="store_true", help="bỏ qua train, chỉ tổng hợp")
     ap.add_argument("--no-latency", action="store_true", help="bỏ đo latency")
-    ap.add_argument("--time-limit", type=float, default=None, help="dừng sạch sau ngần này giây")
-    ap.add_argument("--max-runs", type=int, default=None, help="chỉ chạy tối đa N run mới")
-    ap.add_argument("--stop-file", type=Path, default=None, help="tồn tại file này thì dừng sạch")
+    add_stop_args(ap)
     args = ap.parse_args()
     cfg = load_config()
     apply_budget(cfg, args.budget)
     setup_logging(cfg["results_dir"] / "forecast" / "forecast.log")
     t0 = time.time()
     if not args.summary_only:
-        stop_file = args.stop_file or Path(cfg["results_dir"]) / "STOP"
-        stop = StopCondition.from_args(stop_file, args.time_limit, args.max_runs)
-        install_sigint(stop)
+        stop = stop_from_args(args, cfg["results_dir"])
         jobs = [(m, s) for m in args.models for s in seeds_for(m, cfg)]
         done, total, stopped = run_jobs(cfg, jobs, stop)
         if stopped:
-            msg = (
-                f"[forecast] dừng chủ động: {done}/{total} run xong, "
-                f"còn {total - done} ({stop.reason()})"
-            )
-            logger.info(msg)
-            with (Path(cfg["results_dir"]) / "progress.log").open("a", encoding="utf-8") as f:
-                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
-            sys.exit(EXIT_STOPPED)
+            note_stopped(cfg["results_dir"], "forecast", done, total, stop)
     out = build_summary(cfg, args.models)
     logger.info("Summary: %s", out)
     if not args.no_latency:
