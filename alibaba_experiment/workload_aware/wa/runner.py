@@ -28,15 +28,23 @@ def setup_logging(log_path: Path) -> None:
     )
 
 
-def run_once(run_dir: Path, fn: Callable[[Path], None]) -> bool:
+def run_once(
+    run_dir: Path,
+    fn: Callable[[Path], None],
+    *,
+    keep_partial: Callable[[Path], bool] | None = None,
+) -> bool:
     """Chạy `fn(run_dir)` đúng một lần.
 
     Nếu `DONE` đã có thì bỏ qua. Nếu không, xóa nội dung dở trong `run_dir` để kết quả
-    không bị trộn, gọi `fn`, rồi ghi `DONE` (chỉ khi fn không ném lỗi).
+    không bị trộn (trừ khi `keep_partial(run_dir)` là True: run dở có state hợp lệ để resume,
+    thư mục được giữ nguyên), gọi `fn`, rồi ghi `DONE` (chỉ khi fn không ném lỗi). Nếu `fn` ném
+    `StopRequested` thì ngoại lệ được truyền ra, thư mục giữ nguyên và không có `DONE`.
 
     Args:
         run_dir: Thư mục của run.
         fn: Hàm nhận `run_dir`.
+        keep_partial: Hàm cho biết run dở trong `run_dir` có resume được không; None là luôn xoá.
 
     Returns:
         True nếu đã chạy, False nếu bỏ qua.
@@ -46,8 +54,11 @@ def run_once(run_dir: Path, fn: Callable[[Path], None]) -> bool:
         logger.info("Bỏ qua (DONE): %s", run_dir)
         return False
     if run_dir.exists():
-        shutil.rmtree(run_dir)
-    run_dir.mkdir(parents=True)
+        if keep_partial is not None and keep_partial(run_dir):
+            logger.info("Resume run dở: %s", run_dir)
+        else:
+            shutil.rmtree(run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
     fn(run_dir)
     (run_dir / DONE_NAME).write_text("ok", encoding="utf-8")
     return True

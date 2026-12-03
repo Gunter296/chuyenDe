@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -317,10 +319,45 @@ def _rnn_forward(
     return np.concatenate(out, axis=0)
 
 
+def _write_json_atomic(path: Path, obj: Any) -> None:
+    """Ghi JSON nguyên tử (`.tmp` rồi `os.replace`) để trang theo dõi không đọc file nửa chừng."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _partial_writer(run_dir: Path, channel: int | None) -> Callable[[dict[str, Any]], None]:
+    """Hàm `on_epoch` ghi `history_partial.json` (loss, val MAE theo epoch, channel đang train)."""
+
+    def write(hist: dict[str, Any]) -> None:
+        _write_json_atomic(
+            run_dir / "history_partial.json",
+            {"c": channel, "train_loss": hist["train_loss"], "val_mae": hist["val_mae"]},
+        )
+
+    return write
+
+
+def has_resume_state(run_dir: Path) -> bool:
+    """True nếu run dở trong `run_dir` có state hay channel đã xong để resume."""
+    run_dir = Path(run_dir)
+    names = ("state.pt", "state_c*.pt", "net_c*.pt")
+    return any(next(run_dir.glob(n), None) is not None for n in names)
+
+
 def _train_rnn(
-    spec: ModelSpec, ctx: ForecastContext, model: _PerChannelRNN, seed: int, run_dir: Path
+    spec: ModelSpec,
+    ctx: ForecastContext,
+    model: _PerChannelRNN,
+    seed: int,
+    run_dir: Path,
+    stop: Any | None = None,
 ) -> list[dict[str, Any]]:
-    """Train từng channel riêng (Adam, batch `rnn_batch` = 32, Spec §4.6) rồi gộp `model.pt`."""
+    """Train từng channel riêng (Adam, batch `rnn_batch` = 32, Spec §4.6) rồi gộp `model.pt`.
+
+    Resume: channel đã xong có `net_c{c}.pt` + `hist_c{c}.json` và được bỏ qua; channel dở có
+    `state_c{c}.pt` (xem `train_loop`). Các file này bị xoá sau khi `model.pt` đã ghi.
+    """
     cfg = ctx.cfg
     data = _RNNData(spec, ctx)
     ks_tr = np.array(valid_origins(ctx.splits["fit"], ctx.t_win, ctx.hmax))
@@ -337,6 +374,11 @@ def _train_rnn(
     dev = ctx.device
     hist: list[dict[str, Any]] = []
     for c, net in enumerate(model.nets):
+        net_pt, hist_json = run_dir / f"net_c{c}.pt", run_dir / f"hist_c{c}.json"
+        if net_pt.is_file() and hist_json.is_file():
+            net.load_state_dict(torch.load(net_pt, map_location=dev))
+            hist.append(json.loads(hist_json.read_text(encoding="utf-8")))
+            continue
         xt = torch.from_numpy(x_tr[:, :, c].astype(np.float32)).to(dev)
         yt = torch.from_numpy(y_tr[:, :, c].astype(np.float32)).to(dev)
         vt = torch.from_numpy(v_tr.astype(np.float32)).to(dev)
@@ -364,11 +406,19 @@ def _train_rnn(
             # MAE = sum(valid * |y - y_hat|) / sum(valid), thang %
             return float((np.abs(pct - yraw_va[:, :, c]) * v_va).sum() / v_va.sum())
 
-        h = train_loop(net, train_iter, val_mae, cfg, seed, run_dir / f"ckpt_c{c}.pt", dev)
+        h = train_loop(
+            net, train_iter, val_mae, cfg, seed, run_dir / f"ckpt_c{c}.pt", dev,
+            state_path=run_dir / f"state_c{c}.pt", stop=stop,
+            on_epoch=_partial_writer(run_dir, c),
+        )  # fmt: skip
         hist.append(h)
         (run_dir / f"ckpt_c{c}.pt").unlink()  # trọng số tốt đã nạp lại vào net
+        _write_json_atomic(hist_json, h)
+        torch.save(net.state_dict(), net_pt)
     model.to(dev)
     torch.save(model.state_dict(), run_dir / "model.pt")
+    for tmp in (*run_dir.glob("net_c*.pt"), *run_dir.glob("hist_c*.json")):
+        tmp.unlink()
     return hist
 
 
@@ -465,7 +515,12 @@ def _forward_block(
 
 
 def _train_blocks(
-    spec: ModelSpec, ctx: ForecastContext, model: nn.Module, seed: int, run_dir: Path
+    spec: ModelSpec,
+    ctx: ForecastContext,
+    model: nn.Module,
+    seed: int,
+    run_dir: Path,
+    stop: Any | None = None,
 ) -> dict[str, Any]:
     """Train GRU-multi / GNN+GRU theo block origin, early stop theo MAE val (Spec §4.5, §12.2)."""
     ds_tr = _block_dataset(spec, ctx, "fit")
@@ -501,7 +556,10 @@ def _train_blocks(
             raise ValueError("Không có điểm val hợp lệ để early stopping")
         return tot / cnt
 
-    return train_loop(model, train_iter, val_mae, ctx.cfg, seed, run_dir / "model.pt", dev)
+    return train_loop(
+        model, train_iter, val_mae, ctx.cfg, seed, run_dir / "model.pt", dev,
+        state_path=run_dir / "state.pt", stop=stop, on_epoch=_partial_writer(run_dir, None),
+    )  # fmt: skip
 
 
 def _predict_blocks(
@@ -567,21 +625,27 @@ def _predict(
 
 
 def _fit_and_save(
-    name: str, spec: ModelSpec, seed: int, cfg: dict[str, Any], run_dir: Path
+    name: str,
+    spec: ModelSpec,
+    seed: int,
+    cfg: dict[str, Any],
+    run_dir: Path,
+    stop: Any | None = None,
 ) -> None:
     """Thân của một run: train, ghi `model.pt`, dự báo mọi origin, ghi `predictions.npz`."""
     ctx = ForecastContext(cfg)
     model = _build_model(spec, ctx, seed)
     hist: Any = None
     if spec.kind in ("rnn", "lstm", "rnn_mean200"):
-        hist = _train_rnn(spec, ctx, model, seed, run_dir)  # type: ignore[arg-type]
+        hist = _train_rnn(spec, ctx, model, seed, run_dir, stop)  # type: ignore[arg-type]
     elif spec.kind in ("gru_multi", "gnn"):
         assert model is not None
-        hist = _train_blocks(spec, ctx, model, seed, run_dir)
+        hist = _train_blocks(spec, ctx, model, seed, run_dir, stop)
     if spec.target == "delta":
         (run_dir / "delta_scaler.json").write_text(ctx.delta_scaler.to_json(), encoding="utf-8")
     if hist is not None:
         (run_dir / "history.json").write_text(json.dumps(hist), encoding="utf-8")
+        (run_dir / "history_partial.json").unlink(missing_ok=True)
     t0 = time.time()
     y_hat = _predict(spec, ctx, model, ctx.pred_origins)
     machines = [_MEAN200] if spec.kind == "rnn_mean200" else list(ctx.store.machines)
@@ -595,7 +659,7 @@ def _fit_and_save(
     logger.info("%s seed%d: dự báo %s xong (%.1f s)", name, seed, y_hat.shape, time.time() - t0)
 
 
-def train_and_predict(name: str, seed: int, cfg: dict[str, Any]) -> Path:
+def train_and_predict(name: str, seed: int, cfg: dict[str, Any], stop: Any | None = None) -> Path:
     """Train (nếu cần) rồi ghi `results/forecast/{name}/seed{seed}/predictions.npz` (Spec §4.7).
 
     Run được bọc trong `run_once`: đã có `DONE` thì bỏ qua (không train lại, `model.pt` giữ
@@ -606,6 +670,9 @@ def train_and_predict(name: str, seed: int, cfg: dict[str, Any]) -> Path:
         name: Khoá của `MODEL_REGISTRY`.
         seed: Seed khởi tạo trọng số và thứ tự mẫu (Spec §3.4).
         cfg: Cấu hình đầy đủ (`wa.config.load_config`).
+        stop: Đối tượng có `should_stop()` và `note_run()` (`wa.stop.StopCondition`). Dừng sạch
+            cuối epoch bằng `StopRequested`; run dở giữ state để lần sau resume; mỗi run mới
+            chạy xong gọi `stop.note_run()` (run đã `DONE` không tính).
 
     Returns:
         Đường dẫn `predictions.npz`: `y_hat` float32 `(K_origin, M, H, 2)` thang %,
@@ -617,7 +684,13 @@ def train_and_predict(name: str, seed: int, cfg: dict[str, Any]) -> Path:
     """
     spec = _spec(name)
     run_dir = Path(cfg["results_dir"]) / "forecast" / name / f"seed{seed}"
-    run_once(run_dir, lambda d: _fit_and_save(name, spec, seed, cfg, d))
+    ran = run_once(
+        run_dir,
+        lambda d: _fit_and_save(name, spec, seed, cfg, d, stop),
+        keep_partial=has_resume_state,
+    )
+    if ran and stop is not None:
+        stop.note_run()
     return run_dir / "predictions.npz"
 
 

@@ -374,3 +374,90 @@ def test_family_uses_common_seeds(env: dict) -> None:
     assert all(r["seeds"] == "0,1,2" for r in ref)
     solo = ev.mae_machine_mean("a", [1, 2])
     np.testing.assert_allclose(rows[0]["mae_a"], np.nanmean(solo[:, 0, 0]))
+
+
+# ------------------------------------------------------------------ checkpoint / resume (Spec §5.2)
+
+
+class _Stop:
+    """Giả `StopCondition`: `should_stop` True từ lần gọi thứ `after`; đếm run mới."""
+
+    def __init__(self, after: int = 10**9) -> None:
+        self.after, self.calls, self.runs_done = after, 0, 0
+
+    def should_stop(self) -> bool:
+        self.calls += 1
+        return self.calls >= self.after
+
+    def note_run(self) -> None:
+        self.runs_done += 1
+
+
+def _resume_cfg(env: dict, results: Path) -> dict:
+    cfg = dict(env["cfg"])
+    cfg["results_dir"] = results
+    cfg["train"] = {**env["cfg"]["train"], "max_epochs": 4, "patience": 10}
+    return cfg
+
+
+def _interrupted_then_resumed(
+    env: dict, tmp_path: Path, name: str, after: int
+) -> tuple[Path, Path]:
+    """Trả (đường dẫn predictions run liền mạch, của run bị dừng rồi resume)."""
+    from wa.stop import StopRequested
+
+    ref = train_and_predict(name, 0, _resume_cfg(env, tmp_path / "ref"))
+    cfg = _resume_cfg(env, tmp_path / "run")
+    with pytest.raises(StopRequested):
+        train_and_predict(name, 0, cfg, stop=_Stop(after=after))
+    run_dir = tmp_path / "run" / "forecast" / name / "seed0"
+    assert not (run_dir / "DONE").exists()
+    return ref, train_and_predict(name, 0, cfg)
+
+
+def test_gru_multi_resume_equals_uninterrupted(env: dict, tmp_path: Path) -> None:
+    ref, got = _interrupted_then_resumed(env, tmp_path, "gru_multi", after=2)
+    np.testing.assert_allclose(np.load(got)["y_hat"], np.load(ref)["y_hat"], atol=1e-5)
+    run_dir = got.parent
+    assert (run_dir / "DONE").exists() and not (run_dir / "state.pt").exists()
+
+
+def test_rnn_resume_skips_finished_channel(env: dict, tmp_path: Path) -> None:
+    from wa.stop import StopRequested
+
+    ref = train_and_predict("rnn_paper", 0, _resume_cfg(env, tmp_path / "ref"))
+    cfg = _resume_cfg(env, tmp_path / "run")
+    run_dir = tmp_path / "run" / "forecast" / "rnn_paper" / "seed0"
+    # channel 0 chạy 3 lần kiểm tra (epoch 0-2; epoch cuối không kiểm) rồi dừng ở channel 1.
+    with pytest.raises(StopRequested):
+        train_and_predict("rnn_paper", 0, cfg, stop=_Stop(after=4))
+    done_net = run_dir / "net_c0.pt"
+    assert done_net.is_file() and (run_dir / "state_c1.pt").is_file()
+    resume_stop = _Stop()
+    got = train_and_predict("rnn_paper", 0, cfg, stop=resume_stop)
+    # Chỉ channel 1 chạy tiếp: epoch 1, 2 (epoch 3 là cuối nên không kiểm); channel 0 giữ nguyên.
+    assert resume_stop.calls == 2
+    np.testing.assert_allclose(np.load(got)["y_hat"], np.load(ref)["y_hat"], atol=1e-5)
+    assert (run_dir / "DONE").exists() and not list(run_dir.glob("state_c*.pt"))
+
+
+def test_partial_history_written(env: dict, tmp_path: Path) -> None:
+    from wa.stop import StopRequested
+
+    cfg = _resume_cfg(env, tmp_path)
+    with pytest.raises(StopRequested):
+        train_and_predict("gru_multi", 0, cfg, stop=_Stop(after=2))
+    part = json.loads(
+        (tmp_path / "forecast" / "gru_multi" / "seed0" / "history_partial.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert part["c"] is None and len(part["val_mae"]) == 2 and len(part["train_loss"]) == 2
+
+
+def test_train_and_predict_counts_only_new_runs(env: dict, tmp_path: Path) -> None:
+    cfg = _resume_cfg(env, tmp_path)
+    stop = _Stop()
+    train_and_predict("naive", 0, cfg, stop=stop)
+    train_and_predict("naive", 0, cfg, stop=stop)  # đã DONE: không tính
+    assert stop.runs_done == 1
