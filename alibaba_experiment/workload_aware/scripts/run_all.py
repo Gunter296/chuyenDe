@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from wa.config import WA_ROOT, apply_budget_scope, load_config, stage_dir  # noqa: E402
+from wa.report.stage_pages import StageStatus, write_index, write_stage_page  # noqa: E402
 from wa.runner import mark_stage_done, setup_logging, stage_marker  # noqa: E402
 from wa.stop import EXIT_STOPPED  # noqa: E402
 
@@ -46,6 +47,7 @@ INVALIDATES: dict[str, tuple[str, ...]] = {"04": ("05", "06"), "05": ("06",)}
 # Stage nhận cờ chia lượt (`--time-limit`, `--max-runs`, `--stop-file`).
 STOPPABLE: tuple[str, ...] = ("03",)
 _INTERRUPTED = {"hit": False}  # đặt khi run_all nhận Ctrl+C (stage con tự dừng sạch)
+PAGE_REFRESH_S = 15  # chu kỳ dựng lại trang HTML khi stage đang chạy
 
 
 def parse_stage(text: str) -> str:
@@ -96,13 +98,42 @@ def _estimate(cfg: dict) -> dict | None:
     return est["stage_s"] if est else None
 
 
-def _eta_text(cfg: dict, remaining: list[str]) -> str:
-    """ETA (giây) còn lại cho các stage `remaining` theo benchmark; `n/a` nếu không biết."""
+def _eta_seconds(cfg: dict, remaining: list[str]) -> float | None:
+    """ETA (giây) còn lại cho các stage `remaining` theo benchmark; None nếu không biết."""
     stage_s = _estimate(cfg)
     known = [stage_s[s] for s in remaining if stage_s and s in stage_s]
-    if not stage_s or not known:
+    return float(sum(known)) if stage_s and known else None
+
+
+def _disk_state(cfg: dict, stage: str) -> str:
+    """Trạng thái suy từ marker `DONE` (cho stage không chạy trong lần gọi này)."""
+    return "done" if stage_marker(stage_dir(cfg, stage)).exists() else "pending"
+
+
+def _page(
+    stage: str, cfg: dict, state: str, t0: float, plan: list[str], states: dict[str, str]
+) -> None:
+    """Dựng lại trang của stage và index; mọi lỗi chỉ được log, không làm hỏng stage."""
+    try:
+        states[stage] = state
+        status = StageStatus(
+            state,
+            elapsed_s=time.time() - t0,
+            eta_s=_eta_seconds(cfg, plan) if state == "running" else None,
+            updated=time.strftime("%Y-%m-%d %H:%M:%S"),
+        )
+        write_stage_page(stage, cfg, status)
+        write_index(cfg, {st: StageStatus(states.get(st) or _disk_state(cfg, st)) for st in STAGES})
+    except Exception:  # noqa: BLE001 (trang chỉ để theo dõi)
+        logger.exception("Không dựng được trang HTML của stage %s", stage)
+
+
+def _eta_text(cfg: dict, remaining: list[str]) -> str:
+    """ETA (giây) còn lại cho các stage `remaining` theo benchmark; `n/a` nếu không biết."""
+    eta = _eta_seconds(cfg, remaining)
+    if eta is None:
         return "n/a (chưa có benchmark)"
-    return f"~{sum(known):.0f} s theo benchmark (chưa gồm stage 01-02)"
+    return f"~{eta:.0f} s theo benchmark (chưa gồm stage 01-02)"
 
 
 def _benchmarked(cfg: dict) -> bool:
@@ -127,6 +158,7 @@ def run_stage(
     plan: list[str],
     force: bool,
     extra: list[str] | None = None,
+    states: dict[str, str] | None = None,
 ) -> str:
     """Chạy một stage (trừ khi đã có `DONE`) và ghi tiến độ.
 
@@ -139,6 +171,7 @@ def run_stage(
         plan: Các stage còn lại (kể cả stage này) để tính ETA.
         force: True thì xoá `DONE` cũ và chạy lại (dùng cho `--only`).
         extra: Cờ chia lượt truyền cho stage trong `STOPPABLE`.
+        states: Trạng thái các stage trong lần gọi này (cho `pages/index.html`); None là bỏ qua.
 
     Returns:
         `"done"` (xong hoặc đã bỏ qua) hoặc `"stopped"` (stage thoát mã 75: dừng chủ động, không
@@ -147,22 +180,31 @@ def run_stage(
     Raises:
         RuntimeError: Script stage thoát với mã khác 0 (kèm mã và tên stage).
     """
+    states = {} if states is None else states
     marker = stage_marker(stage_dir(cfg, stage))
     if force and marker.exists():
         marker.unlink()
     if marker.exists() and (stage != "00" or _benchmarked(cfg)):
         _note(cfg, f"Stage {stage}: bỏ qua (DONE)")
+        _page(stage, cfg, "done", time.time(), plan, states)
         return "done"
     _note(cfg, f"Stage {stage} bắt đầu; ETA các stage còn lại {_eta_text(cfg, plan)}")
     t0 = time.time()
     # Ép UTF-8 cho subprocess: console Windows mặc định cp1252, không in được tiếng Việt.
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     cmd = stage_cmd(stage, budget, extra)
-    code = subprocess.run(cmd, env=env, cwd=WA_ROOT, check=False).returncode
+    _page(stage, cfg, "running", t0, plan, states)
+    proc = subprocess.Popen(cmd, env=env, cwd=WA_ROOT)
+    while proc.poll() is None:
+        time.sleep(PAGE_REFRESH_S)
+        _page(stage, cfg, "running", t0, plan, states)
+    code = int(proc.returncode)
     if code == EXIT_STOPPED or (code != 0 and _INTERRUPTED["hit"]):
         _note(cfg, f"Stage {stage} dừng chủ động sau {time.time() - t0:.0f} s (mã thoát {code})")
+        _page(stage, cfg, "stopped", t0, plan, states)
         return "stopped"
     if code != 0:
+        _page(stage, cfg, "failed", t0, plan, states)
         _note(cfg, f"ERROR stage {stage} thất bại (mã thoát {code}) sau {time.time() - t0:.0f} s")
         raise RuntimeError(f"Stage {stage} ({STAGES[stage]}) thoát với mã {code}")
     # Stage 00 không benchmark được khi chưa có cache: chưa đánh dấu DONE để chạy lại sau stage 02.
@@ -174,6 +216,7 @@ def run_stage(
             stale.unlink()
             _note(cfg, f"Stage {later}: xoá DONE vì stage {stage} vừa chạy lại")
     _note(cfg, f"Stage {stage} xong sau {time.time() - t0:.0f} s")
+    _page(stage, cfg, "done", t0, plan, states)
     return "done"
 
 
@@ -220,6 +263,7 @@ def main() -> None:
         stop_file.unlink()
         _note(cfg, f"Đã xoá file STOP còn sót từ lần trước ({stop_file})")
     signal.signal(signal.SIGINT, lambda *_: _INTERRUPTED.update(hit=True))
+    states: dict[str, str] = {}
     _note(cfg, f"Budget {args.budget}: chạy stage {', '.join(plan)}")
     for i, stage in enumerate(plan):
         reason = _stop_reason(args, t0, stop_file)
@@ -230,12 +274,13 @@ def main() -> None:
             )
             return
         extra = _stop_args(args, t0, stop_file)
-        if run_stage(stage, args.budget, cfg, plan[i:], args.only is not None, extra) == "stopped":
+        result = run_stage(stage, args.budget, cfg, plan[i:], args.only is not None, extra, states)
+        if result == "stopped":
             _note(cfg, f"Dừng chủ động ở stage {stage}; chạy lại đúng lệnh cũ để tiếp tục")
             return
         if stage == "02" and args.only is None and not _benchmarked(cfg):
             # Có cache rồi: chạy lại stage 00 để benchmark (lần trước chưa đo được vì thiếu cache).
-            run_stage("00", args.budget, cfg, plan[i + 1 :], force=True)
+            run_stage("00", args.budget, cfg, plan[i + 1 :], force=True, states=states)
     _note(cfg, f"Xong toàn bộ sau {time.time() - t0:.0f} s")
 
 

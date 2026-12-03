@@ -6,6 +6,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -193,7 +194,13 @@ def test_rerun_stage_04_invalidates_05_06(monkeypatch: pytest.MonkeyPatch, tmp_p
     class _Done:
         returncode = 0
 
-    monkeypatch.setattr(ra.subprocess, "run", lambda *a, **k: _Done())
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(ra, "subprocess", types.SimpleNamespace(Popen=lambda *a, **k: _Done()))
     ra.run_stage("04", "A", cfg, ["04"], force=True)  # như `--only 04`
     assert ra.stage_marker(stage_dir(cfg, "04")).exists()
     assert not ra.stage_marker(stage_dir(cfg, "05")).exists()
