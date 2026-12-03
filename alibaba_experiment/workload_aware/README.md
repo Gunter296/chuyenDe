@@ -84,6 +84,28 @@ Cứ ngắt (Ctrl+C) hoặc tắt máy, rồi chạy lại đúng lệnh cũ:
 - Muốn chạy lại một stage đã xong: `--only NN` (xoá `DONE` của stage đó rồi chạy).
 - Tiến độ và ETA ghi vào `results/<budget>/progress.log`; log từng stage nằm cạnh kết quả của stage đó.
 
+**Chia nhỏ lượt chạy.** Stage 03-05 dừng sạch ở ranh giới an toàn (giữa hai run, hoặc cuối một epoch
+đã lưu trạng thái) thay vì bị ngắt cứng:
+
+| Cách dừng | Cách dùng |
+|---|---|
+| `--max-runs N` | chỉ chạy tối đa N run mới trong mỗi stage (đếm riêng từng stage), rồi dừng |
+| `--time-limit GIÂY` | dừng sạch khi hết giờ (tính chung cho cả `run_all`) |
+| file `STOP` | tạo file `results/<budget>/STOP` (trống cũng được); `run_all` xoá file STOP còn sót khi khởi động |
+| Ctrl+C | lần 1 dừng sạch sau run/epoch hiện tại; lần 2 ngắt cứng |
+
+Ví dụ: `python scripts/run_all.py --budget B --time-limit 7200` chạy khoảng 2 giờ rồi dừng;
+chạy lại đúng lệnh cũ để tiếp tục. Dừng chủ động thoát với mã 75 (không phải lỗi); `run_all` thoát mã
+0 và ghi dòng "dừng chủ động" vào `progress.log`. Stage 03 còn lưu checkpoint theo epoch
+(`state.pt`), nên run train dở được nối tiếp từ epoch đã lưu; checkpoint của cấu hình khác (seed,
+lr, max_epochs) hoặc bị hỏng thì bị bỏ và train lại từ đầu.
+
+**Trang HTML theo dõi.** Mỗi stage có trang riêng `results/<budget>/pages/NN.html` kèm
+`pages/index.html` (tổng quan). Trang tự chứa (biểu đồ SVG, không cần server hay mạng), tự làm mới
+mỗi 15 giây khi stage đang chạy và bỏ làm mới khi xong. Mở trực tiếp bằng trình duyệt, ví dụ
+`start results\B\pages\index.html`. Mỗi trang nêu kết quả, output của lượt chạy, đối chiếu bài gốc
+(stage 03) hoặc Least-Loaded/Perfect-B (stage 04-05) và bằng chứng về số seed.
+
 ### Thời gian dự kiến
 
 Số đo thật nằm trong `results/<budget>/benchmark.json` (chạy stage 00; số đo B ở `results/B/benchmark.json`). Ghi chú về cách ước lượng: chỉ tính

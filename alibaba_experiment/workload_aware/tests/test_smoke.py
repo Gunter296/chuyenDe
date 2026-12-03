@@ -228,6 +228,12 @@ def test_smoke_end_to_end(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     cfg = load_config()
     apply_budget_scope(cfg, "smoke")
     assert (cfg["results_dir"] / "report" / "report.html").is_file()
+    pages = cfg["results_dir"] / "pages"
+    assert (pages / "index.html").is_file()
+    for st in STAGES:
+        html = (pages / f"{st}.html").read_text(encoding="utf-8")
+        assert 'http-equiv="refresh"' not in html, f"Trang {st} xong mà còn refresh"
+    assert 'http-equiv="refresh"' not in (pages / "index.html").read_text(encoding="utf-8")
     for st in STAGES:
         assert (stage_dir(cfg, st) / "DONE").is_file(), f"Stage {st} thiếu DONE"
     log = (cfg["results_dir"] / "progress.log").read_text(encoding="utf-8")
@@ -250,3 +256,29 @@ def test_smoke_end_to_end(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     assert log.count("bỏ qua (DONE)") < (cfg["results_dir"] / "progress.log").read_text(
         encoding="utf-8"
     ).count("bỏ qua (DONE)")
+
+
+def test_smoke_stop_and_resume(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """`--max-runs 1` dừng sạch (mã 0, stage 03 chưa DONE); chạy lại không cờ thì xong hết."""
+    baseline = WA_ROOT.parent / "results" / "pattern_summary.csv"
+    if not baseline.is_file():
+        pytest.skip(f"Thiếu baseline {baseline} (stage 06 cần, chỉ đọc)")
+    paths = _env(monkeypatch, tmp_path)
+    monkeypatch.setenv("WA_SMOKE_DAYS", "1")
+    _write_data(paths["data"])
+    cmd = [sys.executable, str(WA_ROOT / "scripts" / "run_all.py"), "--budget", "smoke"]
+    first = subprocess.run(
+        [*cmd, "--max-runs", "1"],
+        capture_output=True, text=True, encoding="utf-8", cwd=WA_ROOT, check=False,
+    )  # fmt: skip
+    assert first.returncode == 0, first.stdout[-3000:] + first.stderr[-3000:]
+    cfg = load_config()
+    apply_budget_scope(cfg, "smoke")
+    assert not (stage_dir(cfg, "03") / "DONE").exists()
+    assert (cfg["results_dir"] / "pages" / "03.html").is_file()
+    second = subprocess.run(
+        cmd, capture_output=True, text=True, encoding="utf-8", cwd=WA_ROOT, check=False
+    )
+    assert second.returncode == 0, second.stdout[-3000:] + second.stderr[-3000:]
+    for st in STAGES:
+        assert (stage_dir(cfg, st) / "DONE").is_file(), f"Stage {st} thiếu DONE"
