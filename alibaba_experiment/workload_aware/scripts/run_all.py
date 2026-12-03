@@ -1,6 +1,9 @@
 """Chạy tuần tự các stage 00 -> 06 của pipeline (Spec §12.3).
 
-Chạy: `python scripts/run_all.py --budget {B,A,smoke} [--from STAGE] [--only STAGE]`.
+Chạy: `python scripts/run_all.py --budget {B,A,smoke} [--from STAGE] [--only STAGE]
+[--time-limit GIÂY] [--max-runs N]`. Chia lượt: `--time-limit` (tính cho cả lần chạy), `--max-runs`
+(áp cho mỗi lần gọi stage có nhiều run), hoặc tạo file `results/<budget>/STOP`, hoặc Ctrl+C thì
+dừng sạch; stage thoát mã 75 là dừng chủ động (không lỗi), chạy lại đúng lệnh cũ để tiếp tục.
 Mỗi stage là một script chạy bằng subprocess (Windows spawn an toàn). Stage xong thì ghi `DONE`
 vào `stages/NN/` (stage 01-02: trong cache; còn lại: trong results), nên dừng hay tắt máy rồi chạy
 lại sẽ bỏ qua các stage đã xong; các stage 03-05 còn tự resume theo từng run. Tiến độ và ETA ghi
@@ -14,6 +17,7 @@ import argparse
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -23,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from wa.config import WA_ROOT, apply_budget_scope, load_config, stage_dir  # noqa: E402
 from wa.runner import mark_stage_done, setup_logging, stage_marker  # noqa: E402
+from wa.stop import EXIT_STOPPED  # noqa: E402
 
 logger = logging.getLogger("run_all")
 SCRIPTS = WA_ROOT / "scripts"
@@ -38,6 +43,9 @@ STAGES: dict[str, str] = {
 # Stage chạy lại thì kết quả của các stage này cũ đi: 04 có thể đổi `selected.json` nên 05-06
 # phải chạy lại (H1 scenario 3); 05 có run mới nên report 06 phải dựng lại.
 INVALIDATES: dict[str, tuple[str, ...]] = {"04": ("05", "06"), "05": ("06",)}
+# Stage nhận cờ chia lượt (`--time-limit`, `--max-runs`, `--stop-file`).
+STOPPABLE: tuple[str, ...] = ("03",)
+_INTERRUPTED = {"hit": False}  # đặt khi run_all nhận Ctrl+C (stage con tự dừng sạch)
 
 
 def parse_stage(text: str) -> str:
@@ -73,9 +81,10 @@ def select_stages(first: str | None, only: str | None) -> list[str]:
     return ids[ids.index(first) :] if first is not None else ids
 
 
-def stage_cmd(stage: str, budget: str) -> list[str]:
-    """Lệnh chạy một stage."""
-    return [sys.executable, str(SCRIPTS / STAGES[stage]), "--budget", budget]
+def stage_cmd(stage: str, budget: str, extra: list[str] | None = None) -> list[str]:
+    """Lệnh chạy một stage; `extra` (cờ chia lượt) chỉ được thêm cho stage trong `STOPPABLE`."""
+    cmd = [sys.executable, str(SCRIPTS / STAGES[stage]), "--budget", budget]
+    return cmd + list(extra or []) if stage in STOPPABLE else cmd
 
 
 def _estimate(cfg: dict) -> dict | None:
@@ -111,7 +120,14 @@ def _note(cfg: dict, msg: str) -> None:
         f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [run_all] {msg}\n")
 
 
-def run_stage(stage: str, budget: str, cfg: dict, plan: list[str], force: bool) -> None:
+def run_stage(
+    stage: str,
+    budget: str,
+    cfg: dict,
+    plan: list[str],
+    force: bool,
+    extra: list[str] | None = None,
+) -> str:
     """Chạy một stage (trừ khi đã có `DONE`) và ghi tiến độ.
 
     Stage chạy thật (không bỏ qua) thì xoá `DONE` của các stage phụ thuộc (`INVALIDATES`).
@@ -122,6 +138,11 @@ def run_stage(stage: str, budget: str, cfg: dict, plan: list[str], force: bool) 
         cfg: Cấu hình đã scope theo budget.
         plan: Các stage còn lại (kể cả stage này) để tính ETA.
         force: True thì xoá `DONE` cũ và chạy lại (dùng cho `--only`).
+        extra: Cờ chia lượt truyền cho stage trong `STOPPABLE`.
+
+    Returns:
+        `"done"` (xong hoặc đã bỏ qua) hoặc `"stopped"` (stage thoát mã 75: dừng chủ động, không
+        ghi `DONE`, không xoá `DONE` của stage sau).
 
     Raises:
         RuntimeError: Script stage thoát với mã khác 0 (kèm mã và tên stage).
@@ -131,12 +152,16 @@ def run_stage(stage: str, budget: str, cfg: dict, plan: list[str], force: bool) 
         marker.unlink()
     if marker.exists() and (stage != "00" or _benchmarked(cfg)):
         _note(cfg, f"Stage {stage}: bỏ qua (DONE)")
-        return
+        return "done"
     _note(cfg, f"Stage {stage} bắt đầu; ETA các stage còn lại {_eta_text(cfg, plan)}")
     t0 = time.time()
     # Ép UTF-8 cho subprocess: console Windows mặc định cp1252, không in được tiếng Việt.
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
-    code = subprocess.run(stage_cmd(stage, budget), env=env, cwd=WA_ROOT, check=False).returncode
+    cmd = stage_cmd(stage, budget, extra)
+    code = subprocess.run(cmd, env=env, cwd=WA_ROOT, check=False).returncode
+    if code == EXIT_STOPPED or (code != 0 and _INTERRUPTED["hit"]):
+        _note(cfg, f"Stage {stage} dừng chủ động sau {time.time() - t0:.0f} s (mã thoát {code})")
+        return "stopped"
     if code != 0:
         _note(cfg, f"ERROR stage {stage} thất bại (mã thoát {code}) sau {time.time() - t0:.0f} s")
         raise RuntimeError(f"Stage {stage} ({STAGES[stage]}) thoát với mã {code}")
@@ -149,10 +174,32 @@ def run_stage(stage: str, budget: str, cfg: dict, plan: list[str], force: bool) 
             stale.unlink()
             _note(cfg, f"Stage {later}: xoá DONE vì stage {stage} vừa chạy lại")
     _note(cfg, f"Stage {stage} xong sau {time.time() - t0:.0f} s")
+    return "done"
+
+
+def _stop_reason(args: argparse.Namespace, t0: float, stop_file: Path) -> str:
+    """Lý do phải dừng trước khi bắt đầu stage kế tiếp (rỗng nếu chưa cần)."""
+    if _INTERRUPTED["hit"]:
+        return "nhận Ctrl+C"
+    if stop_file.exists():
+        return f"có file STOP ({stop_file})"
+    if args.time_limit is not None and time.time() - t0 >= args.time_limit:
+        return "hết --time-limit"
+    return ""
+
+
+def _stop_args(args: argparse.Namespace, t0: float, stop_file: Path) -> list[str]:
+    """Cờ chia lượt truyền cho stage con: thời gian còn lại, `--max-runs`, file STOP."""
+    extra = ["--stop-file", str(stop_file)]
+    if args.time_limit is not None:
+        extra += ["--time-limit", f"{max(args.time_limit - (time.time() - t0), 0.0):.1f}"]
+    if args.max_runs is not None:
+        extra += ["--max-runs", str(args.max_runs)]
+    return extra
 
 
 def main() -> None:
-    """Chạy các stage đã chọn; dừng ở stage đầu tiên lỗi."""
+    """Chạy các stage đã chọn; dừng ở stage đầu tiên lỗi hoặc khi dừng chủ động."""
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
@@ -160,15 +207,32 @@ def main() -> None:
     ap.add_argument("--budget", default="B", choices=["B", "A", "smoke"])
     ap.add_argument("--from", dest="first", type=parse_stage, help="chạy từ stage này đến hết")
     ap.add_argument("--only", type=parse_stage, help="chỉ chạy đúng stage này")
+    ap.add_argument("--time-limit", type=float, default=None, help="dừng sạch sau ngần này giây")
+    ap.add_argument("--max-runs", type=int, default=None, help="tối đa N run mới mỗi lần gọi stage")
     args = ap.parse_args()
     cfg = load_config()
     apply_budget_scope(cfg, args.budget)
     setup_logging(Path(cfg["results_dir"]) / "run_all.log")
     plan = select_stages(args.first, args.only)
     t0 = time.time()
+    stop_file = Path(cfg["results_dir"]) / "STOP"
+    if stop_file.exists():
+        stop_file.unlink()
+        _note(cfg, f"Đã xoá file STOP còn sót từ lần trước ({stop_file})")
+    signal.signal(signal.SIGINT, lambda *_: _INTERRUPTED.update(hit=True))
     _note(cfg, f"Budget {args.budget}: chạy stage {', '.join(plan)}")
     for i, stage in enumerate(plan):
-        run_stage(stage, args.budget, cfg, plan[i:], force=args.only is not None)
+        reason = _stop_reason(args, t0, stop_file)
+        if reason:
+            _note(
+                cfg,
+                f"Dừng chủ động trước stage {stage}: {reason}; chạy lại đúng lệnh cũ để tiếp tục",
+            )
+            return
+        extra = _stop_args(args, t0, stop_file)
+        if run_stage(stage, args.budget, cfg, plan[i:], args.only is not None, extra) == "stopped":
+            _note(cfg, f"Dừng chủ động ở stage {stage}; chạy lại đúng lệnh cũ để tiếp tục")
+            return
         if stage == "02" and args.only is None and not _benchmarked(cfg):
             # Có cache rồi: chạy lại stage 00 để benchmark (lần trước chưa đo được vì thiếu cache).
             run_stage("00", args.budget, cfg, plan[i + 1 :], force=True)

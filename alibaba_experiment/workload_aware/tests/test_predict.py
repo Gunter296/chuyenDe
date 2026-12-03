@@ -461,3 +461,60 @@ def test_train_and_predict_counts_only_new_runs(env: dict, tmp_path: Path) -> No
     train_and_predict("naive", 0, cfg, stop=stop)
     train_and_predict("naive", 0, cfg, stop=stop)  # đã DONE: không tính
     assert stop.runs_done == 1
+
+
+# ----------------------------------------------------------------- script 03: chia lượt (Spec §5.1)
+
+
+def _load_script03():
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "03_forecast.py"
+    spec = importlib.util.spec_from_file_location("forecast_script_t4", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_run_jobs_stops_before_next_pending_job(env: dict, tmp_path: Path) -> None:
+    from wa.stop import StopCondition
+
+    mod = _load_script03()
+    cfg = _resume_cfg(env, tmp_path)
+    jobs = [("naive", 0), ("rnn_paper", 0)]
+    stop = StopCondition(max_runs=1)
+    done, total, stopped = mod.run_jobs(cfg, jobs, stop)
+    assert (done, total, stopped) == (1, 2, True)
+    assert (tmp_path / "forecast" / "naive" / "seed0" / "DONE").exists()
+    assert not (tmp_path / "forecast" / "rnn_paper" / "seed0").exists()
+
+
+def test_run_jobs_done_jobs_do_not_trigger_stop(env: dict, tmp_path: Path) -> None:
+    from wa.stop import StopCondition
+
+    mod = _load_script03()
+    cfg = _resume_cfg(env, tmp_path)
+    jobs = [("naive", 0)]
+    mod.run_jobs(cfg, jobs, StopCondition())
+    done, total, stopped = mod.run_jobs(cfg, jobs, StopCondition(max_runs=0))  # đã DONE hết
+    assert (done, total, stopped) == (1, 1, False)
+
+
+def test_script03_max_runs_zero_exits_75_without_summary(tmp_path: Path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    env_vars = {
+        **os.environ,
+        "WA_CACHE_DIR": str(tmp_path / "cache"),
+        "WA_RESULTS_DIR": str(tmp_path / "results"),
+        "PYTHONUTF8": "1",
+    }
+    script = Path(__file__).resolve().parents[1] / "scripts" / "03_forecast.py"
+    proc = subprocess.run(
+        [sys.executable, str(script), "--budget", "smoke", "--max-runs", "0"],
+        env=env_vars, capture_output=True, text=True, encoding="utf-8", check=False,
+    )  # fmt: skip
+    assert proc.returncode == 75, proc.stdout[-1500:] + proc.stderr[-1500:]
+    assert not list((tmp_path / "results").rglob("pooled.csv"))
