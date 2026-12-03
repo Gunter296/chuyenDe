@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import logging
+import os
 import random
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -13,6 +15,7 @@ import torch
 from torch import nn
 
 from wa.data.scaling import DeltaScaler
+from wa.stop import StopRequested
 
 if TYPE_CHECKING:
     from wa.models.hetero_gnn_gru import HeteroGNNGRU
@@ -90,6 +93,73 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
+def _rng_state() -> dict[str, Any]:
+    """Trạng thái RNG của random, numpy, torch CPU và CUDA (để resume giữ nguyên thứ tự dữ liệu)."""
+    cuda = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+    return {
+        "random": random.getstate(),
+        "numpy": np.random.get_state(),
+        "torch": torch.get_rng_state(),
+        "cuda": cuda,
+    }
+
+
+def _set_rng_state(st: dict[str, Any]) -> None:
+    random.setstate(st["random"])
+    np.random.set_state(st["numpy"])
+    torch.set_rng_state(st["torch"])
+    if st.get("cuda") is not None and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(st["cuda"])
+
+
+def _save_atomic(obj: Any, path: Path) -> None:
+    """Ghi `obj` bằng `torch.save` nguyên tử: ghi `.tmp` rồi `os.replace`."""
+    tmp = path.with_name(path.name + ".tmp")
+    torch.save(obj, tmp)
+    os.replace(tmp, path)
+
+
+def _try_load_state(
+    state_path: Path,
+    model: nn.Module,
+    opt: torch.optim.Optimizer,
+    ckpt_path: Path,
+    seed: int,
+    tc: dict[str, Any],
+) -> tuple[dict[str, Any], int, int] | None:
+    """Nạp state resume; trả `(hist, bad, next_epoch)` hoặc None (và xoá state) nếu không dùng được.
+
+    Không dùng được khi file hỏng/cụt, khác `seed`, `lr` hay `max_epochs`, hoặc thiếu checkpoint
+    tốt nhất mà state tuyên bố đã có.
+    """
+    if not state_path.is_file():
+        return None
+    init_sd = copy.deepcopy(model.state_dict())
+    try:
+        st = torch.load(state_path, map_location="cpu", weights_only=False)
+        same = (
+            st["seed"] == seed
+            and st["lr"] == float(tc["lr"])
+            and st["max_epochs"] == int(tc["max_epochs"])
+        )
+        if not same:
+            raise ValueError("khác seed, lr hoặc max_epochs")
+        if st["hist"]["best_epoch"] >= 0 and not ckpt_path.is_file():
+            raise ValueError("thiếu checkpoint tốt nhất")
+        model.load_state_dict(st["model"])
+        opt.load_state_dict(st["opt"])
+        _set_rng_state(st["rng"])
+        logger.info("Resume từ epoch %d (%s)", st["next_epoch"], state_path)
+        return st["hist"], int(st["bad"]), int(st["next_epoch"])
+    except Exception as exc:  # noqa: BLE001 (state hỏng bất kỳ kiểu nào thì train lại từ đầu)
+        logger.warning(
+            "Bỏ qua state resume %s (%s: %s); train lại từ đầu", state_path, type(exc).__name__, exc
+        )
+        model.load_state_dict(init_sd)
+        state_path.unlink(missing_ok=True)
+        return None
+
+
 def train_loop(
     model: nn.Module,
     train_iter_fn: Callable[[], Iterable[torch.Tensor]],
@@ -98,6 +168,10 @@ def train_loop(
     seed: int,
     ckpt_path: Path,
     device: torch.device | str,
+    *,
+    state_path: Path | None = None,
+    stop: Any | None = None,
+    on_epoch: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Huấn luyện với Adam, grad clip, early stopping theo MAE val, lưu checkpoint tốt nhất.
 
@@ -120,6 +194,13 @@ def train_loop(
         seed: Seed cho torch, numpy, random.
         ckpt_path: Đường dẫn file checkpoint (state_dict tốt nhất).
         device: Device của model.
+        state_path: File trạng thái để resume (model, optimizer, history, RNG). Có thì cuối mỗi
+            epoch (trừ epoch cuối) ghi nguyên tử file này; đầu hàm nếu file hợp lệ (cùng seed, lr,
+            max_epochs) thì tiếp tục từ epoch kế tiếp, nếu hỏng hay khác cấu hình thì ghi WARNING,
+            xoá và train lại từ đầu. File bị xoá khi train kết thúc bình thường.
+        stop: Đối tượng có `should_stop() -> bool` (thường là `wa.stop.StopCondition`), kiểm tra
+            cuối mỗi epoch đã lưu state.
+        on_epoch: Gọi với `hist` sau mỗi epoch (để ghi lịch sử dở cho trang theo dõi).
 
     Returns:
         history gồm `train_loss` (trung bình mỗi epoch), `val_mae`, `best_epoch` (chỉ số từ 0),
@@ -127,6 +208,7 @@ def train_loop(
 
     Raises:
         ValueError: `train_iter_fn` không sinh batch nào trong một epoch.
+        StopRequested: `stop.should_stop()` True sau một epoch (state đã lưu, chưa train xong).
     """
     tc = cfg["train"]
     set_seed(seed)
@@ -143,7 +225,14 @@ def train_loop(
         "stopped_epoch": -1,
     }
     bad = 0
-    for epoch in range(int(tc["max_epochs"])):
+    start = 0
+    if state_path is not None:
+        state_path = Path(state_path)
+        loaded = _try_load_state(state_path, model, opt, ckpt_path, seed, tc)
+        if loaded is not None:
+            hist, bad, start = loaded
+    max_epochs = int(tc["max_epochs"])
+    for epoch in range(start, max_epochs):
         model.train()
         losses: list[float] = []
         for loss in train_iter_fn():
@@ -165,14 +254,36 @@ def train_loop(
             torch.save(model.state_dict(), ckpt_path)
         else:
             bad += 1
-            if bad >= int(tc["patience"]):
-                logger.info("Early stopping tại epoch %d", epoch)
-                break
+        if on_epoch is not None:
+            on_epoch(hist)
+        if bad >= int(tc["patience"]):
+            logger.info("Early stopping tại epoch %d", epoch)
+            break
+        if epoch + 1 < max_epochs:
+            if state_path is not None:
+                _save_atomic(
+                    {
+                        "model": model.state_dict(),
+                        "opt": opt.state_dict(),
+                        "hist": hist,
+                        "bad": bad,
+                        "next_epoch": epoch + 1,
+                        "seed": seed,
+                        "lr": float(tc["lr"]),
+                        "max_epochs": max_epochs,
+                        "rng": _rng_state(),
+                    },
+                    state_path,
+                )
+            if stop is not None and stop.should_stop():
+                raise StopRequested(f"dừng sau epoch {epoch}")
     if hist["best_epoch"] < 0:
         logger.warning("val MAE không hữu hạn ở mọi epoch: giữ trọng số epoch cuối")
         torch.save(model.state_dict(), ckpt_path)
     else:
         model.load_state_dict(torch.load(ckpt_path, map_location=device))
+    if state_path is not None:
+        state_path.unlink(missing_ok=True)
     return hist
 
 
