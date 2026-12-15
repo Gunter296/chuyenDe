@@ -8,6 +8,7 @@ Mã nguồn các thực nghiệm chuyên đề về dự báo tải và lập l�
 |---|---|
 | `alibaba_experiment/` | Thực nghiệm RNN/LSTM/MLP/SVR/DTR dự báo tải toàn cụm (xem README bên trong) |
 | `alibaba_experiment/workload_aware/` | Pipeline dự báo GNN+GRU và lập lịch MOMS có nhận biết workload (stage 01-05, simulator, báo cáo HTML) |
+| `alibaba_recreation/` | Tái hiện 5 mô hình RNN/LSTM/MLP/SVR/DTR và so sánh với kết quả trong bài báo (Yun Zi, 2024): demo và code train trên Alibaba (xem README bên trong) |
 
 ## Dữ liệu
 

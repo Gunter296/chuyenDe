@@ -1,0 +1,58 @@
+{
+  "data": {
+    "n": 2880,
+    "daily_amp": 10.0,
+    "weekly_amp": 5.0,
+    "osc_r": 0.94,
+    "osc_period": 5.0,
+    "ar_sigma": 10.0,
+    "noise_sigma": 16.0,
+    "spike_rate": 0.02,
+    "spike_amp": 25.0,
+    "spike_decay": 0.7,
+    "base": 50.0,
+    "noise_df": 0,
+    "clip": [
+      -1000000000.0,
+      1000000000.0
+    ],
+    "vol_sigma": 0.5,
+    "surge_scale": 3.5
+  },
+  "models": {
+    "T": 12,
+    "SVR": {
+      "kernel": "rbf",
+      "C": 100.0,
+      "epsilon": 0.01,
+      "last_k": 1,
+      "gamma": 100.0
+    },
+    "DTR": {
+      "max_depth": 3,
+      "last_k": 1
+    },
+    "MLP": {
+      "hidden": 8,
+      "epochs": 200,
+      "lr": 5e-05,
+      "opt": "adam",
+      "batch": 32,
+      "last_k": 2
+    },
+    "LSTM": {
+      "hidden": 32,
+      "epochs": 200,
+      "lr": 0.27,
+      "opt": "sgd",
+      "batch": 32
+    },
+    "RNN": {
+      "hidden": 64,
+      "epochs": 200,
+      "lr": 0.001,
+      "opt": "adam",
+      "batch": 32
+    }
+  }
+}

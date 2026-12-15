@@ -1,0 +1,11 @@
+setting,train_on,test_on,var,Naive_MAE,SVR_MAE,DTR_MAE,MLP_MAE,LSTM_MAE,RNN_MAE,RNN_RMSE,ranking,pattern_match,RNN_best_seeds,RNN_beats_naive
+in-domain,alibaba2018,alibaba2018,cpu,0.0722,0.0702,0.0723,0.0687,0.0643,0.0648,0.084,DTR > SVR > MLP > RNN > LSTM,False,3,True
+in-domain,alibaba2018,alibaba2018,mem,0.0769,0.0993,0.0975,0.0871,0.0766,0.0733,0.0927,SVR > DTR > MLP > LSTM > RNN,True,4,True
+in-domain,azure_v2,azure_v2,cpu,0.0366,0.0362,0.0374,0.0371,0.0345,0.0331,0.044,DTR > MLP > SVR > LSTM > RNN,False,4,True
+in-domain,azure_v2,azure_v2,mem,0.009,0.009,0.0098,0.0099,0.0101,0.0092,0.0127,LSTM > MLP > DTR > RNN > SVR,False,2,False
+in-domain,google2019,google2019,cpu,0.0423,0.046,0.0436,0.0436,0.0435,0.0429,0.0604,SVR > DTR > MLP > LSTM > RNN,True,2,False
+in-domain,google2019,google2019,mem,0.0325,0.0336,0.0357,0.0345,0.034,0.0338,0.053,DTR > MLP > LSTM > RNN > SVR,False,2,False
+transfer,alibaba2018,azure_v2,cpu,0.0366,0.0437,0.0492,0.0435,0.0383,0.0385,0.0495,DTR > SVR > MLP > RNN > LSTM,False,3,False
+transfer,alibaba2018,azure_v2,mem,0.009,0.0449,0.0552,0.0605,0.0496,0.0388,0.0431,MLP > DTR > LSTM > SVR > RNN,False,3,False
+transfer,alibaba2018,google2019,cpu,0.0423,0.0601,0.0664,0.0599,0.0561,0.0532,0.0734,DTR > SVR > MLP > LSTM > RNN,False,5,False
+transfer,alibaba2018,google2019,mem,0.0325,0.0655,0.0709,0.0635,0.0593,0.0535,0.0746,DTR > SVR > MLP > LSTM > RNN,False,4,False

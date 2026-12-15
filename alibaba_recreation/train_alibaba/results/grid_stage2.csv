@@ -1,0 +1,4 @@
+var,step,norm,n_train,n_test,Naive,SVR,DTR,SVR_rmse,DTR_rmse,MLP,MLP_rmse,MLP_std,LSTM,LSTM_rmse,LSTM_std,RNN,RNN_rmse,RNN_std,mean_abs_gap,RNN_gap,rank_spearman,RNN_best,beats_naive
+mem,1h,train,136,38,0.1328,0.1945,0.2284,0.2461,0.286,0.1259,0.1547,0.0045,0.1342,0.1595,0.0021,0.1308,0.1593,0.0029,0.0762,-0.0592,0.6,False,True
+mem,1h,full,136,38,0.1071,0.1565,0.1843,0.1984,0.2308,0.1036,0.126,0.0025,0.1068,0.1268,0.0018,0.1048,0.1277,0.0019,0.1078,-0.0852,0.6,False,True
+mem,30min,train,286,75,0.121,0.1618,0.1575,0.198,0.1956,0.1228,0.1517,0.0031,0.1142,0.1399,0.0037,0.125,0.1549,0.0024,0.1027,-0.065,0.7,False,False
